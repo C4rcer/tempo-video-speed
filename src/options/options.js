@@ -24,6 +24,7 @@ const NUMBER_FIELDS = {
   defaultSpeed: (v) => clampRate(v),
   step: (v) => Math.min(4, Math.max(0.01, Math.round(Number(v) * 100) / 100 || DEFAULTS.step)),
   favoriteSpeed: (v) => clampRate(v),
+  holdSpeed: (v) => clampRate(v),
   seekSeconds: (v) => Math.min(600, Math.max(1, Math.round(Number(v)) || DEFAULTS.seekSeconds)),
 };
 const CHECKS = ["enabled", "lockSpeed", "preservePitch", "controlAudio"];

@@ -13,6 +13,7 @@ export const ACTIONS = {
   rewind: "Rewind",
   advance: "Skip ahead",
   toggleOverlay: "Show / hide the on-video control",
+  hold: "Hold for the hold speed (let go to return)",
 };
 
 export const DEFAULTS = {
@@ -20,6 +21,7 @@ export const DEFAULTS = {
   defaultSpeed: 1,
   step: 0.1,
   favoriteSpeed: 1.8,
+  holdSpeed: 3, // while the hold key is down; never remembered
   seekSeconds: 10,
   remember: "site", // site | global | off
   lockSpeed: false,
@@ -28,7 +30,7 @@ export const DEFAULTS = {
   overlay: "always", // always | flash | hidden
   overlayOpacity: 0.45,
   presets: [1, 1.25, 1.5, 1.75, 2, 2.5, 3],
-  keys: { slower: "s", faster: "d", reset: "r", favorite: "g", rewind: "z", advance: "x", toggleOverlay: "v" },
+  keys: { slower: "s", faster: "d", reset: "r", favorite: "g", rewind: "z", advance: "x", toggleOverlay: "v", hold: "a" },
   blockedSites: [],
 };
 
@@ -64,7 +66,16 @@ export function siteKey(url) {
 
 export function mergeSettings(stored) {
   const s = { ...DEFAULTS, ...(stored || {}) };
-  s.keys = { ...DEFAULTS.keys, ...((stored && stored.keys) || {}) };
+  const own = (stored && stored.keys) || {};
+  s.keys = { ...DEFAULTS.keys, ...own };
+  // A shortcut that a newer version adds must not land on a key the user has
+  // already given to something else: it stays off until they pick one.
+  for (const a of Object.keys(DEFAULTS.keys)) {
+    if (own[a] === undefined && s.keys[a] && Object.keys(s.keys).some((b) => b !== a && s.keys[b] === s.keys[a])) {
+      s.keys[a] = "";
+    }
+  }
+  s.holdSpeed = clampRate(s.holdSpeed);
   if (!Array.isArray(s.presets) || !s.presets.length) s.presets = DEFAULTS.presets.slice();
   if (!Array.isArray(s.blockedSites)) s.blockedSites = [];
   return s;

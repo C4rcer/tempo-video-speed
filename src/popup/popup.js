@@ -93,7 +93,8 @@ function renderKeysHint() {
   if (IS_ANDROID) return;
   const k = settings.keys;
   const up = (x) => (x || "").toUpperCase();
-  $("keysHint").textContent = `${up(k.slower)} / ${up(k.faster)} speed, ${up(k.reset)} reset`;
+  const hold = k.hold ? `, hold ${up(k.hold)} ${formatRate(settings.holdSpeed)}×` : "";
+  $("keysHint").textContent = `${up(k.slower)} / ${up(k.faster)} speed, ${up(k.reset)} reset${hold}`;
 }
 
 async function onSiteToggle(e) {

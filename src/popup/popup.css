@@ -52,8 +52,9 @@ main { padding: 12px; }
 .switch { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .switch input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 
-footer { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px 10px; border-top: 1px solid var(--border); }
+/* The two notes share a line when they fit; otherwise each gets its own (the shortcut hint grew with the hold key). */
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; padding: 8px 12px 10px; border-top: 1px solid var(--border); }
 .muted { color: var(--muted); }
 .small { font-size: 11.5px; margin: 8px 0 0; }
-footer .small { margin: 0; }
+footer .small { margin: 0; white-space: nowrap; }
 section.disabled { opacity: 0.45; pointer-events: none; }

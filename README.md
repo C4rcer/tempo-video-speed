@@ -11,9 +11,15 @@ scraping), so it should need very little upkeep.
 ## Features
 
 - 0.07x to 16x, configurable step, presets in the popup
-- Shortcuts on every site (S / D / R / G / Z / X / V, all rebindable); ignored while typing,
+- Shortcuts on every site (S / D / R / G / Z / X / V / A, all rebindable); ignored while typing,
   and left to the page when it has no player (only a video big enough to be one, anything
   playing with sound, or paused media of 30 s or more that has played takes a key)
+- Hold key (A): plays at the hold speed (3x unless changed) while the key is down and returns to
+  the speed before when it comes up. Nothing about it is remembered: not for the site, and not
+  a speed the site sets meanwhile. It ends by itself when the window loses the keyboard or the
+  tab is hidden, reaches every frame of the tab like the other keys, and speeds a live stream up
+  only while it is down. Someone updating who already uses A for another shortcut keeps that:
+  the hold key then stays off until they give it a key
 - Small on-video control (always faint / flash on change / hidden), tap-to-open on Android
 - Per-site or global speed memory; one-click "off on this site"
 - Re-applies speed when a site resets it on the next video, but adopts a speed

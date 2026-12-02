@@ -20,7 +20,17 @@
   let lastNonOne = null; // for the reset toggle
   let active = false;
   let overlaysHidden = false;
+  // The hold key: while it is down everything plays at holdRate, and nothing
+  // about it is remembered. holdKey is the key that is physically down in
+  // this frame, and holdTaken says whether its presses are kept from the page.
+  let holdRate = null;
+  let holdKey = null;
+  let holdTaken = false;
   let observer = null;
+  // Shadow roots the current observer already watches. Kept per start: a flag
+  // left on the root itself outlived a stop, and a player inside a shadow
+  // root was then not found again when Tempo was switched back on for a site.
+  let watchedRoots = new WeakSet();
   let statsTimer = null;
   let reportTimer = null;
   const media = new Set();
@@ -46,11 +56,12 @@
     const all = root.querySelectorAll("*");
     for (const el of all) {
       const sr = shadowOf(el);
-      if (sr && !sr.__tempoObserved) {
-        sr.__tempoObserved = true;
+      if (!sr) continue;
+      if (!watchedRoots.has(sr)) {
+        watchedRoots.add(sr);
         if (observer) observer.observe(sr, { childList: true, subtree: true });
-        scan(sr);
       }
+      scan(sr);
     }
   }
 
@@ -140,6 +151,7 @@
   // this is Tempo re-applying the remembered speed on a media event.
   function apply(el, user = false) {
     if (!active) return;
+    if (holdRate !== null && !user) return holdOn(el);
     const st = state.get(el);
     if (st && (st.live || isLive(el))) {
       if (user) st.liveChosen = true;
@@ -170,6 +182,9 @@
     const el = e.target;
     const st = state.get(el);
     if (!st || !active) return;
+    // During a hold the speed is temporary: neither it nor anything the page
+    // does to it meanwhile becomes the remembered speed.
+    if (holdRate !== null) return updateOverlay(el);
     // A live stream's speed is the site's business until the user picks one,
     // and a change there must not become the remembered speed for the site.
     if (held(el)) return updateOverlay(el);
@@ -195,6 +210,11 @@
   }
 
   function setDesired(rate, { persist = true, flash = true } = {}) {
+    // A speed that is chosen replaces a temporary one.
+    if (holdRate !== null) {
+      holdRate = null;
+      for (const el of media) state.get(el).holdFrom = undefined;
+    }
     const r = clamp(rate);
     if (Math.abs(r - 1) > 0.001) lastNonOne = r;
     desired = r;
@@ -240,6 +260,95 @@
       if (score > bestScore) { best = el; bestScore = score; }
     }
     return best;
+  }
+
+  // ------------------------------------------------------------ hold key
+
+  function holdOn(el) {
+    try {
+      if (el.preservesPitch !== settings.preservePitch) el.preservesPitch = settings.preservePitch;
+      if (Math.abs(el.playbackRate - holdRate) > 0.001) el.playbackRate = holdRate;
+    } catch {
+      // Out of range for this player: it keeps its speed.
+    }
+    updateOverlay(el);
+  }
+
+  function startHold() {
+    if (holdRate !== null) return;
+    holdRate = clamp(settings.holdSpeed);
+    for (const el of media) {
+      state.get(el).holdFrom = el.playbackRate;
+      holdOn(el);
+    }
+    flashOverlays(true);
+  }
+
+  function endHold() {
+    if (holdRate === null) return;
+    holdRate = null;
+    for (const el of media) {
+      const st = state.get(el);
+      const from = st.holdFrom || 1;
+      st.holdFrom = undefined;
+      apply(el); // back to the remembered speed
+      if (held(el)) {
+        // A live stream nobody picked a speed for: back to what it played at.
+        try {
+          if (Math.abs(el.playbackRate - from) > 0.001) el.playbackRate = from;
+        } catch { /* ignore */ }
+        updateOverlay(el);
+      }
+    }
+    flashOverlays();
+  }
+
+  // The hold key went down. Like the other keys it is only taken from the page
+  // when this frame has a player; either way every frame of the tab is told,
+  // so an embedded player follows a key pressed in the page around it.
+  function onHoldKey(e, k) {
+    const take = holdKey !== null ? holdTaken : hasControllable();
+    if (take) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (e.repeat || holdKey !== null) return;
+    holdKey = k;
+    holdTaken = take;
+    if (take) startHold();
+    send({ type: "tempo:relayHold", on: true, from: INSTANCE });
+  }
+
+  // The hold ends here. The other frames are told when the key came up, or
+  // when this is the frame the key went down in and it can no longer see it
+  // come up; a frame that only followed another one just stops by itself.
+  function releaseHold(keyCameUp) {
+    if (holdKey === null && holdRate === null) return;
+    const tell = keyCameUp === true || holdKey !== null;
+    holdKey = null;
+    holdTaken = false;
+    endHold();
+    if (tell) send({ type: "tempo:relayHold", on: false, from: INSTANCE });
+  }
+
+  function onKeyUp(e) {
+    if (holdKey === null && holdRate === null) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (k !== (holdKey !== null ? holdKey : settings.keys.hold)) return;
+    if (holdTaken) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    releaseHold(true);
+  }
+
+  // The window lost the keyboard, was hidden or is going away.
+  function dropHold() {
+    releaseHold(false);
+  }
+
+  function onHidden() {
+    if (document.hidden) releaseHold(false);
   }
 
   // ------------------------------------------------------------ actions
@@ -289,6 +398,7 @@
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const action = Object.keys(settings.keys).find((a) => settings.keys[a] === k);
     if (!action) return;
+    if (action === "hold") return onHoldKey(e, k);
     if (!hasControllable()) {
       // Nothing in this frame is worth the key (see controllable), so the page
       // keeps it. A player may live in another frame (e.g. an embed): let the
@@ -309,6 +419,7 @@
       background: rgba(20, 16, 36, 0.72); border-radius: 7px; user-select: none;
       opacity: var(--o); transition: opacity .18s ease; cursor: default; pointer-events: auto; }
     .pill:hover, .pill.open, .pill.flash { opacity: 1; }
+    .pill.hold { background: rgba(91, 33, 182, 0.88); }
     .pill.gone { display: none; }
     .rate { min-width: 40px; text-align: center; padding: 3px 2px; cursor: pointer; font-variant-numeric: tabular-nums; }
     button { all: unset; display: none; box-sizing: border-box; width: 22px; height: 22px; border-radius: 5px;
@@ -383,12 +494,14 @@
     if (!st || !st.ui) return;
     const { host, pill, rate } = st.ui;
     rate.textContent = fmt(el.playbackRate || desired);
+    pill.classList.toggle("hold", holdRate !== null);
     const op = settings.overlay === "flash" ? 0 : Number(settings.overlayOpacity) || 0.45;
     pill.style.setProperty("--o", String(op));
     position(el, host, pill);
   }
 
-  function flashOverlays() {
+  // stay: keep the control lit until the next call (while the hold key is down).
+  function flashOverlays(stay = false) {
     for (const el of media) {
       const st = state.get(el);
       if (!st || !st.ui) continue;
@@ -396,7 +509,7 @@
       const p = st.ui.pill;
       p.classList.add("flash");
       clearTimeout(st.ui.flashTimer);
-      st.ui.flashTimer = setTimeout(() => p.classList.remove("flash"), 1400);
+      st.ui.flashTimer = stay ? null : setTimeout(() => p.classList.remove("flash"), 1400);
     }
   }
 
@@ -442,6 +555,7 @@
     active = true;
     // Remove controls left behind by a previous (reloaded/updated) Tempo instance.
     for (const old of document.querySelectorAll(`[${HOST_ATTR}]`)) old.remove();
+    watchedRoots = new WeakSet();
     observer = new MutationObserver(onMutations);
     observer.observe(document, { childList: true, subtree: true });
     const kick = () => scan(document);
@@ -455,6 +569,13 @@
       }, true);
     }
     window.addEventListener("keydown", onKey, true);
+    // A key that is held must be seen coming up. When this window cannot see
+    // that any more (it lost the keyboard, was hidden or is going away), the
+    // hold ends.
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", dropHold);
+    window.addEventListener("pagehide", dropHold);
+    document.addEventListener("visibilitychange", onHidden);
     window.addEventListener("pagehide", flushStats);
     document.addEventListener("visibilitychange", () => { if (document.hidden) flushStats(); });
     document.addEventListener("fullscreenchange", () => { for (const el of media) updateOverlay(el); });
@@ -462,6 +583,7 @@
 
   function stop() {
     if (!active) return;
+    releaseHold(false);
     for (const el of Array.from(media)) {
       try { el.playbackRate = 1; el.defaultPlaybackRate = 1; } catch { /* ignore */ }
       detach(el);
@@ -469,6 +591,10 @@
     active = false;
     if (observer) observer.disconnect();
     window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("keyup", onKeyUp, true);
+    window.removeEventListener("blur", dropHold);
+    window.removeEventListener("pagehide", dropHold);
+    document.removeEventListener("visibilitychange", onHidden);
     flushStats();
     reportSoon();
   }
@@ -485,6 +611,12 @@
         return undefined;
       case "tempo:key":
         if (active && hasControllable()) run(msg.action);
+        return undefined;
+      case "tempo:hold":
+        // The hold key went down or up in another frame of this tab.
+        if (msg.from === INSTANCE || !active) return undefined;
+        if (!msg.on) endHold();
+        else if (hasControllable()) startHold();
         return undefined;
       case "tempo:query": {
         const p = primary();

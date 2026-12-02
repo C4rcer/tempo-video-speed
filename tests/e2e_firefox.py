@@ -290,6 +290,8 @@ def main():
               driver.find_element(By.ID, "rate").text)
         info = wait(lambda: driver.find_element(By.ID, "mediaInfo").text)
         check("popup sees the page's media", "Controlling" in (info or ""), info)
+        hint = driver.find_element(By.ID, "keysHint").text
+        check("popup's shortcut hint names the hold key and its speed", hint == "S / D speed, R reset, hold A 3\u00d7", hint)
         driver.find_element(By.CSS_SELECTOR, '#presets button[data-rate="2"]').click()
         driver.switch_to.window(page_handle)
         check("popup preset 2x applied to page", wait(lambda: abs(main_rate() - 2) < 0.001), main_rate())
@@ -308,6 +310,84 @@ def main():
         driver.find_element(By.ID, "siteEnabled").click()
         driver.switch_to.window(page_handle)
         check("re-enabling restores remembered 2x", wait(lambda: abs(main_rate() - 2) < 0.001), main_rate())
+        check("and a player inside shadow DOM is picked up again",
+              wait(lambda: abs(shadow_rate() - 2) < 0.001, 4) is True, shadow_rate())
+
+        # ---- hold key (A): the hold speed while it is down, and nothing of it is remembered
+        def hold(down, ch="a"):
+            chain = ActionChains(driver)
+            (chain.key_down(ch) if down else chain.key_up(ch)).perform()
+
+        def site_rate():
+            driver.switch_to.window(driver.window_handles[-1])
+            try:
+                return ext_call("const {sites = {}} = await browser.storage.local.get('sites'); return sites['127.0.0.1'] ?? 1;")
+            finally:
+                driver.switch_to.window(page_handle)
+
+        near = lambda fn, want: wait(lambda: abs(fn() - want) < 0.001, 4) is True  # noqa: E731
+        saved_before = site_rate()
+        focus_page()
+        hold(True)
+        check("holding A plays at the hold speed (3x)", near(main_rate, 3), main_rate())
+        check("the shadow-DOM player and the embedded player follow",
+              near(shadow_rate, 3) and near(frame_rate, 3), (shadow_rate(), frame_rate()))
+        swallowed = js("""
+          const e = new KeyboardEvent('keydown', {key: 'a', repeat: true, bubbles: true, cancelable: true});
+          return !document.getElementById('title').dispatchEvent(e);""")
+        check("the key's auto-repeat while it is down is kept from the page and changes nothing",
+              swallowed is True and abs(main_rate() - 3) < 0.001, (swallowed, main_rate()))
+        js("document.getElementById('main').playbackRate = 1.25")  # the site's own menu, mid-hold
+        time.sleep(0.6)
+        hold(False)
+        check("letting go returns to the remembered speed, everywhere",
+              near(main_rate, 2) and near(shadow_rate, 2) and near(frame_rate, 2), (main_rate(), shadow_rate(), frame_rate()))
+        time.sleep(0.5)
+        check("neither the hold speed nor a speed the site set during the hold is remembered",
+              site_rate() == saved_before == 2 and abs(main_rate() - 2) < 0.001, (saved_before, site_rate(), main_rate()))
+        focus_page()
+        hold(True)
+        hold(False)
+        time.sleep(0.5)
+        check("a quick tap ends at the remembered speed", abs(main_rate() - 2) < 0.001, main_rate())
+        hold(True)
+        wait(lambda: abs(main_rate() - 3) < 0.001, 4)
+        keys("s")
+        check("another speed key during a hold replaces it: slower steps from the remembered speed",
+              near(main_rate, 1.9), main_rate())
+        hold(False)
+        time.sleep(0.4)
+        check("and letting go afterwards changes nothing more", abs(main_rate() - 1.9) < 0.001, main_rate())
+        keys("d")
+        wait(lambda: abs(main_rate() - 2) < 0.001, 4)
+        js("const i = document.createElement('input'); i.id = 'box'; document.querySelector('.wrap').prepend(i); i.focus();")
+        hold(True)
+        time.sleep(0.5)
+        typed = js("return document.getElementById('box').value")
+        hold(False)
+        check("the hold key is ignored while typing, and the letter is typed", abs(main_rate() - 2) < 0.001 and typed == "a",
+              (main_rate(), typed))
+        js("document.getElementById('box').remove()")
+        focus_page()
+        hold(True)
+        wait(lambda: abs(main_rate() - 3) < 0.001, 4)
+        js("window.dispatchEvent(new Event('blur'))")  # the window loses the keyboard with the key still down
+        check("a window that loses the keyboard lets go of the hold", near(main_rate, 2) and near(frame_rate, 2),
+              (main_rate(), frame_rate()))
+        hold(False)
+        focus_page()
+        hold(True)
+        wait(lambda: abs(main_rate() - 3) < 0.001, 4)
+        driver.switch_to.window(driver.window_handles[-1])  # the tab is hidden with the key still down
+        time.sleep(0.6)
+        driver.switch_to.window(page_handle)
+        check("a tab that is hidden lets go of the hold", near(main_rate, 2) and near(frame_rate, 2), (main_rate(), frame_rate()))
+        hold(False)
+        time.sleep(0.4)
+        check("and the key coming up later changes nothing", abs(main_rate() - 2) < 0.001 and site_rate() == 2,
+              (main_rate(), site_rate()))
+        load()
+        check("the remembered speed is unchanged after a reload", near(main_rate, 2), main_rate())
 
         # ---- options: rebind "faster" to F
         driver.switch_to.window(driver.window_handles[-1])
@@ -357,6 +437,31 @@ def main():
               more.get("desktopPick") == ["a", "b"] and more.get("androidPick") == ["b"],
               (more.get("desktopPick"), more.get("androidPick")))
         check_milestone_card(ext_call)
+        rows = js("return [...document.querySelectorAll('.key-row')].map((r) => [r.querySelector('span').textContent, r.querySelector('button').textContent]);")
+        check("settings list the hold key with the other shortcuts",
+              len(rows) == 8 and rows[-1] == ["Hold for the hold speed (let go to return)", "A"], rows)
+        merged = ext_call("""
+          const m = await import('/shared/settings.js');
+          return {
+            fresh: m.mergeSettings(undefined).keys.hold,
+            older: m.mergeSettings({keys: {slower: 's', faster: 'd'}}).keys.hold,
+            taken: m.mergeSettings({keys: {faster: 'a'}}).keys,
+            chosen: m.mergeSettings({keys: {faster: 'a', hold: 'h'}}).keys.hold,
+            off: m.mergeSettings({keys: {hold: ''}}).keys.hold,
+            speed: [m.mergeSettings({}).holdSpeed, m.mergeSettings({holdSpeed: 99}).holdSpeed, m.mergeSettings({holdSpeed: 'x'}).holdSpeed],
+          };""")
+        merged = merged if isinstance(merged, dict) else {"error": merged}
+        check("someone updating from an older version gets the hold key on A",
+              merged.get("fresh") == "a" and merged.get("older") == "a", merged)
+        check("unless they already use A for something else: then it stays off and their key keeps its action",
+              (merged.get("taken") or {}).get("hold") == "" and (merged.get("taken") or {}).get("faster") == "a"
+              and merged.get("chosen") == "h" and merged.get("off") == "", merged)
+        check("the hold speed is kept within Tempo's range", merged.get("speed") == [3, 16, 1], merged.get("speed"))
+        box = driver.find_element(By.ID, "holdSpeed")
+        check("settings show the hold speed", box.get_attribute("value") == "3", box.get_attribute("value"))
+        js("const b = document.getElementById('holdSpeed'); b.value = '2.5'; b.dispatchEvent(new Event('change', {bubbles: true}));")
+        saved_hold = wait(lambda: ext_call("const {settings} = await browser.storage.local.get('settings'); return settings && settings.holdSpeed;") == 2.5)
+        check("a new hold speed is saved", saved_hold is True)
         driver.find_elements(By.CSS_SELECTOR, ".key-btn")[1].click()
         ActionChains(driver).send_keys("f").perform()
         stored = wait(lambda: ext_call("const {settings} = await browser.storage.local.get('settings'); return settings && settings.keys.faster;") == "f")
@@ -368,6 +473,10 @@ def main():
         keys("d")
         time.sleep(0.4)
         check("old key D no longer bound", abs(main_rate() - 2.1) < 0.001, main_rate())
+        hold(True)
+        check("the changed hold speed (2.5x) applies without a reload", near(main_rate, 2.5), main_rate())
+        hold(False)
+        check("and letting go returns to 2.1x", near(main_rate, 2.1), main_rate())
 
         # ---- key relay into an iframe-only page
         load(BASE + "?relay=1")
@@ -383,6 +492,13 @@ def main():
         keys("s")
         check("key in top page still reaches the iframe player after the background script was stopped",
               wait(lambda: abs(frame_rate() - (before - 0.2)) < 0.001), f"{before} -> {frame_rate()}")
+        focus_page()
+        hold(True)
+        check("holding the key in the top page reaches the embedded player", near(frame_rate, 2.5), frame_rate())
+        check("background script stopped while the key is down", stop_background(), background_state())
+        hold(False)
+        check("letting go still reaches the embedded player after that",
+              near(frame_rate, round(before - 0.2, 2)), f"{frame_rate()} vs {before - 0.2}")
         driver.switch_to.window(driver.window_handles[-1])
         want_badge = ("%.2f" % (before - 0.2)).rstrip("0").rstrip(".")
         badge = wait(lambda: ext_call(f"return await browser.action.getBadgeText({{tabId: {tab_id}}});") == want_badge, 4)
@@ -413,8 +529,8 @@ def main():
 
         rate_before = stored_site_rate()
         seen = press(bound)
-        check("an audio element that never played leaves the page all of its keys",
-              len(bound) == 7 and seen == bound, (bound, seen))
+        check("an audio element that never played leaves the page all of its keys, the hold key included",
+              len(bound) == 8 and "a" in bound and seen == bound, (bound, seen))
         js("const a = document.getElementById('ping'); a.src = window.makeWav(1); a.play();")
         wait(lambda: js("return document.getElementById('ping').ended"), 6)
         seen = press(bound)
@@ -435,6 +551,13 @@ def main():
         check("paused long audio that has played still gets the key",
               wait(lambda: abs(pod_rate() - (r0 - 0.2)) < 0.001) is True and seen == [], (r0, pod_rate(), seen))
         remembered = round(r0 - 0.2, 2)
+        js("window.seen.length = 0;")
+        focus_page()
+        hold(True)
+        check("long audio follows the hold key, and the page does not see it",
+              near(pod_rate, 2.5) and js("return window.seen") == [], (pod_rate(), js("return window.seen")))
+        hold(False)
+        check("and returns to its speed", near(pod_rate, remembered), pod_rate())
 
         # ---- live streams stay at 1x (a remembered speed would stall them)
         load(BASE + "?live=stream")
@@ -458,6 +581,11 @@ def main():
         time.sleep(1.5)
         check("YouTube-style live (player reports isLive) stays at 1x", abs(main_rate() - 1) < 0.001, main_rate())
         focus_page()
+        hold(True)
+        check("a live stream follows the hold key while it is down", near(main_rate, 2.5), main_rate())
+        hold(False)
+        check("and goes back to 1x, not to the remembered speed", near(main_rate, 1), main_rate())
+        time.sleep(0.5)
         keys("f")
         check("faster on a live stream steps up from 1x, not the remembered speed",
               wait(lambda: abs(main_rate() - 1.1) < 0.001), main_rate())

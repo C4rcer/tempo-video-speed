@@ -119,6 +119,11 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       // remembers is gone each time Firefox stops it.
       if (tab) broadcast(tab.id, { type: "tempo:key", action: msg.action });
       return undefined;
+    case "tempo:relayHold":
+      // The hold key went down or up in one frame; every frame of the tab
+      // follows. Nothing is stored: a hold is never remembered.
+      if (tab) broadcast(tab.id, { type: "tempo:hold", on: !!msg.on, from: msg.from });
+      return undefined;
     case "tempo:stats":
       return addStats(Number(msg.watched) || 0, Number(msg.saved) || 0);
     default:

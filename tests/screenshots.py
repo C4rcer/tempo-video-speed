@@ -75,6 +75,7 @@ def main():
     opts.add_argument("-headless")
     opts.set_preference("extensions.webextensions.uuids", json.dumps({ADDON_ID: UUID}))
     opts.set_preference("media.autoplay.default", 0)
+    opts.set_preference("media.volume_scale", "0.0")  # no sound from the demo page
     opts.set_preference("ui.systemUsesDarkTheme", 1)
     opts.set_preference("layout.css.devPixelsPerPx", str(DPR))
     opts.set_preference("network.dns.localDomains", DEMO_HOST)
