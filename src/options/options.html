@@ -47,6 +47,22 @@
         </select>
       </label>
       <label class="row"><span>Resting opacity</span><input id="overlayOpacity" type="range" min="0.1" max="1" step="0.05"></label>
+      <div class="row"><span>Where it sits<small>Drag the control on a video to move it off subtitles or the site's own buttons. Its place is remembered for that site. <span id="posCount"></span></small></span><button id="resetPositions" class="plain-btn" type="button">Back to the corner everywhere</button></div>
+    </section>
+
+    <section class="card" id="silenceCard">
+      <h2>Skip silence</h2>
+      <p class="muted">For lectures and podcasts: Tempo listens to the player and plays faster through the pauses. Switch it on per site in the popup. The first moment of sound after a pause is still played fast (about a tenth of a second), so keep the speed moderate for speech you need word for word.</p>
+      <label class="row"><span>Speed through a silence</span><input id="silenceSpeed" type="number" min="1.5" max="16" step="0.25"></label>
+      <label class="row"><span>Skip pauses longer than</span>
+        <select id="silenceMin"></select>
+      </label>
+      <label class="row"><span>What counts as silence<small>Compared with the loud parts of what is playing.</small></span>
+        <select id="silenceLevel"></select>
+      </label>
+      <h3>Skip silence is on for</h3>
+      <textarea id="silenceSites" rows="3" spellcheck="false" placeholder="one site per line, e.g. youtube.com"></textarea>
+      <p class="muted">Tempo can only listen where Firefox lets an add-on hear the player: not to a video served from another site that doesn't share its sound, and not to copy-protected video. The popup says so when that is the case. Live streams and clips under 30 seconds are left alone.</p>
     </section>
 
     <section class="card">
@@ -67,6 +83,32 @@
       <h2>Time saved</h2>
       <p id="stats" class="stat"></p>
       <button id="resetStats" class="link-btn" type="button">Reset counter</button>
+    </section>
+
+    <section class="card" id="backup">
+      <h2>Backup</h2>
+      <p class="muted">One file with your settings, shortcuts, the sites where Tempo is off or skips silence, and the speed and control position remembered for each site. Nothing else is in it.</p>
+      <div class="btn-row">
+        <button id="exportBtn" class="plain-btn" type="button">Export to a file</button>
+        <button id="importBtn" class="plain-btn" type="button">Import from a file</button>
+        <input id="importFile" type="file" accept=".json,application/json" hidden>
+      </div>
+      <details id="backupPaste">
+        <summary>Or copy and paste it as text</summary>
+        <textarea id="backupText" rows="5" spellcheck="false" aria-label="Backup as text"></textarea>
+        <div class="btn-row">
+          <button id="backupCopy" class="plain-btn" type="button">Copy</button>
+          <button id="backupImportText" class="plain-btn" type="button">Import this text</button>
+        </div>
+      </details>
+      <div id="importBox" class="import-box" hidden>
+        <p id="importText"></p>
+        <div class="btn-row">
+          <button id="importYes" class="primary" type="button">Replace my settings</button>
+          <button id="importNo" class="plain-btn" type="button">Cancel</button>
+        </div>
+      </div>
+      <p id="backupMsg" class="muted" role="status"></p>
     </section>
 
     <section class="card support">

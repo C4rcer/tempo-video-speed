@@ -31,6 +31,16 @@ textarea { width: 100%; resize: vertical; }
 .site .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .site .spd { font-weight: 650; font-variant-numeric: tabular-nums; }
 .stat { font-size: 15px; }
+.plain-btn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--chip); color: var(--fg); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.plain-btn:hover { border-color: var(--accent); }
+.plain-btn:disabled { opacity: .5; cursor: default; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+#backup details { margin: 4px 0 8px; }
+#backup summary { cursor: pointer; color: var(--muted); }
+#backupText { margin-top: 8px; font: 12px ui-monospace, Consolas, monospace; }
+.import-box { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg2); }
+.import-box p { margin: 0 0 6px; }
+#silenceCard .muted { margin: 8px 0; line-height: 1.5; }
 .muted { color: var(--muted); }
 .support p { line-height: 1.55; }
 .toast {

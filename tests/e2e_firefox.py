@@ -7,10 +7,12 @@
 Loads the built zip as a temporary add-on in a throwaway profile, serves
 tests/test-page.html on 127.0.0.1:8931 and drives keys, popup and options.
 """
-import functools
 import http.server
 import json
+import math
+import random
 import shutil
+import struct
 import sys
 import tempfile
 import threading
@@ -54,10 +56,57 @@ def wait(fn, timeout=10.0, step=0.1):
     return last
 
 
+OTHER_HOST = "tempo-other.test"  # mapped to 127.0.0.1: the same server seen as another site
+# The sound for the skip-silence checks: (kind, seconds). 32.1 s in all (Tempo
+# leaves clips under 30 s alone), with one long pause from 10.1 s to 30.1 s for
+# the checks that need a skip to last a while.
+PATTERN = [("tone", 1.0), ("quiet", 2.0), ("tone", 1.0), ("quiet", 0.3), ("tone", 0.8), ("quiet", 3.0), ("tone", 2.0),
+           ("quiet", 20.0), ("tone", 2.0)]
+
+
+def pattern_wav(rate=16000):
+    """Bursts of a 300 Hz tone at a quarter of full scale, and pauses with faint room noise (about -66 dB)."""
+    rnd = random.Random(7)
+    out = []
+    for kind, secs in PATTERN:
+        n = int(secs * rate)
+        if kind == "tone":
+            for i in range(n):
+                fade = min(1.0, i / 160, (n - i) / 160)  # 10 ms in and out, no clicks
+                out.append(int(32767 * 0.25 * fade * math.sin(2 * math.pi * 300 * i / rate)))
+        else:
+            out.extend(int(32767 * 0.0005 * (rnd.random() * 2 - 1)) for _ in range(n))
+    data = struct.pack("<%dh" % len(out), *out)
+    head = (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+            + b"data" + struct.pack("<I", len(data)))
+    return head + data
+
+
 def serve():
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(ROOT / "tests"))
-    handler.log_message = lambda *a, **k: None
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), handler)
+    wav = pattern_wav()
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(ROOT / "tests"), **kwargs)
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path.startswith("/pattern.wav"):
+                # No Access-Control-Allow-Origin: seen from another site, this sound is not shared.
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(wav)))
+                self.end_headers()
+                try:
+                    self.wfile.write(wav)
+                except OSError:
+                    pass
+                return
+            super().do_GET()
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd
 
@@ -160,6 +209,12 @@ def main():
     opts.set_preference("media.autoplay.default", 0)
     opts.set_preference("media.autoplay.blocking_policy", 0)
     opts.set_preference("media.volume_scale", "0.0")  # muted: the test page plays a tone, nothing should be audible
+    opts.set_preference("network.dns.localDomains", OTHER_HOST)
+    downloads = Path(tempfile.mkdtemp(prefix="tempo-dl-"))  # where "Export to a file" lands
+    opts.set_preference("browser.download.folderList", 2)
+    opts.set_preference("browser.download.dir", str(downloads))
+    opts.set_preference("browser.download.useDownloadDir", True)
+    opts.set_preference("browser.download.alwaysOpenPanel", False)
     driver = webdriver.Firefox(options=opts, service=Service(service_args=["--allow-system-access"]))
     driver.set_window_size(1280, 900)
     js = driver.execute_script
@@ -439,7 +494,7 @@ def main():
         check_milestone_card(ext_call)
         rows = js("return [...document.querySelectorAll('.key-row')].map((r) => [r.querySelector('span').textContent, r.querySelector('button').textContent]);")
         check("settings list the hold key with the other shortcuts",
-              len(rows) == 8 and rows[-1] == ["Hold for the hold speed (let go to return)", "A"], rows)
+              len(rows) == 9 and rows[7] == ["Hold for the hold speed (let go to return)", "A"], rows)
         merged = ext_call("""
           const m = await import('/shared/settings.js');
           return {
@@ -509,7 +564,7 @@ def main():
         # ---- a site's own single-key shortcuts: a page with no player, only <audio> elements
         load(BASE + "?keys=1")
         driver.switch_to.window(driver.window_handles[-1])
-        bound = ext_call("const {settings} = await browser.storage.local.get('settings'); return Object.values(settings.keys);")
+        bound = ext_call("const {settings} = await browser.storage.local.get('settings'); return Object.values(settings.keys).filter(Boolean);")
         driver.switch_to.window(page_handle)
 
         def stored_site_rate():
@@ -590,6 +645,361 @@ def main():
         check("faster on a live stream steps up from 1x, not the remembered speed",
               wait(lambda: abs(main_rate() - 1.1) < 0.001), main_rate())
 
+        # ---- the on-video control can be dragged, and its place is remembered for the site
+        load()
+
+        def in_page(code, frame=None):
+            """Run privileged code inside the page's process, where the control's closed shadow root can be
+            read (`content` is the page's window). Returns what the code evaluates to."""
+            with driver.context("chrome"):
+                driver.execute_script("""
+                  const b = gBrowser.selectedBrowser;
+                  window.__tempoTest = undefined;
+                  const mm = b.messageManager;
+                  mm.addMessageListener("tempo-test", function once(m) {
+                    mm.removeMessageListener("tempo-test", once);
+                    window.__tempoTest = { value: m.data };
+                  });
+                  mm.loadFrameScript("data:," + encodeURIComponent(
+                    "sendAsyncMessage('tempo-test', (() => { try { " + arguments[0] + " } catch (e) { return 'ERR ' + e; } })());"), false);
+                """, code)
+                got = wait(lambda: driver.execute_script("return window.__tempoTest"), 4)
+            return got["value"] if isinstance(got, dict) else None
+
+        PILL = """
+          const host = content.document.querySelector('#mainPlayer [data-tempo-overlay]');
+          const pill = host && host.openOrClosedShadowRoot.querySelector('.pill');
+          const v = content.document.getElementById('main').getBoundingClientRect();
+          if (!pill) return null;
+          const r = pill.getBoundingClientRect();
+          return { x: r.left - v.left, y: r.top - v.top, w: r.width, h: r.height, right: v.right - r.right, bottom: v.bottom - r.bottom,
+                   open: pill.classList.contains('open'), cls: pill.className, text: pill.querySelector('.rate').textContent,
+                   vw: v.width, vh: v.height };"""
+
+        def stored(key):
+            driver.switch_to.window(driver.window_handles[-1])
+            try:
+                return ext_call(f"return (await browser.storage.local.get('{key}')).{key} ?? null;")
+            finally:
+                driver.switch_to.window(page_handle)
+
+        def drag_pill(dx, dy, steps=6):
+            """Press on the control's speed label, move, let go: a real mouse drag."""
+            p = in_page(PILL)
+            v = driver.find_element(By.ID, "main")
+            ac = ActionChains(driver)
+            # move_to_element_with_offset counts from the element's centre
+            ac.move_to_element_with_offset(v, int(-p["vw"] / 2 + p["x"] + p["w"] / 2), int(-p["vh"] / 2 + p["y"] + p["h"] / 2))
+            ac.click_and_hold()
+            for i in range(steps):
+                ac.move_by_offset(int(dx * (i + 1) / steps) - int(dx * i / steps), int(dy * (i + 1) / steps) - int(dy * i / steps))
+            ac.release()
+            ac.perform()
+            time.sleep(0.4)
+
+        start = in_page(PILL)
+        check("the control starts in the top left corner of its video", isinstance(start, dict) and abs(start["x"] - 10) < 2 and abs(start["y"] - 10) < 2, start)
+        v = driver.find_element(By.ID, "main")
+        ActionChains(driver).move_to_element_with_offset(
+            v, int(-start["vw"] / 2 + start["x"] + start["w"] / 2), int(-start["vh"] / 2 + start["y"] + start["h"] / 2)).click().perform()
+        time.sleep(0.3)
+        opened = in_page(PILL)
+        check("a click on it still opens its buttons, moves nothing and stores nothing",
+              opened["open"] is True and abs(opened["x"] - start["x"]) < 2 and stored("positions") in (None, {}), (opened, stored("positions")))
+        js("document.getElementById('title').click()")
+        was_playing = js("return !document.getElementById('main').paused")
+        drag_pill(240, 150)
+        moved = in_page(PILL)
+        # The press was on the middle of the opened control. Dragged, it shows only the speed (as wide and high as at the
+        # start), with its middle under the pointer; let go, it opens again under the mouse without moving its corner.
+        want = (opened["x"] + opened["w"] / 2 + 240 - start["w"] / 2, opened["y"] + opened["h"] / 2 + 150 - start["h"] / 2)
+        check("dragging moves the control with the mouse: the speed stays under the pointer",
+              abs(moved["x"] - want[0]) < 8 and abs(moved["y"] - want[1]) < 8, (want, moved["x"], moved["y"]))
+        check("the drag does not open the control, and the player under it is not paused or clicked",
+              moved["open"] is False and was_playing and js("return !document.getElementById('main').paused"), moved)
+        place = (stored("positions") or {}).get("127.0.0.1")
+        check("its place is remembered for the site, as a share of the room in the video",
+              isinstance(place, list) and len(place) == 2 and 0 < place[0] < 1 and 0 < place[1] < 1, stored("positions"))
+        drag_pill(int(moved["vw"] - moved["x"] + 10), int(moved["vh"] - moved["y"] + 10))  # past the far corner
+        edge = in_page(PILL)
+        check("it can not be dragged out of its video", abs(edge["right"] - 10) < 3 and abs(edge["bottom"] - 10) < 3 and edge["x"] > 0, edge)
+        check("the far corner is stored as 1, 1", (stored("positions") or {}).get("127.0.0.1") == [1, 1], stored("positions"))
+        ActionChains(driver).move_to_element_with_offset(
+            v, int(-edge["vw"] / 2 + edge["x"] + edge["w"] / 2), int(-edge["vh"] / 2 + edge["y"] + edge["h"] / 2)).perform()
+        time.sleep(0.4)
+        hovered = in_page(PILL)
+        check("at the edge it still fits when its buttons show", hovered["w"] > edge["w"] + 40 and hovered["right"] > 8 and hovered["bottom"] > 8, hovered)
+        js("document.getElementById('title').click()")
+        drag_pill(-300, -200)
+        mid = in_page(PILL)
+        load()
+        after = wait(lambda: (lambda p: p if isinstance(p, dict) and p["x"] > 20 else None)(in_page(PILL)), 5)
+        check("after a reload the control is where it was left",
+              isinstance(after, dict) and abs(after["x"] - mid["x"]) < 4 and abs(after["y"] - mid["y"]) < 4, (mid, after))
+        driver.switch_to.window(driver.window_handles[-1])
+        driver.get(f"{EXT}/options/options.html")
+        check("settings say on how many sites it was moved", wait(lambda: driver.find_element(By.ID, "posCount").text == "Moved on 1 site.", 4),
+              driver.find_element(By.ID, "posCount").text)
+        driver.find_element(By.ID, "resetPositions").click()
+        driver.switch_to.window(page_handle)
+        back = wait(lambda: (lambda p: p if isinstance(p, dict) and abs(p["x"] - 10) < 2 else None)(in_page(PILL)), 5)
+        check("'Back to the corner everywhere' puts it back at once, without a reload",
+              isinstance(back, dict) and abs(back["y"] - 10) < 2 and stored("positions") in (None, {}), (back, stored("positions")))
+
+        # ---- backup: export, change things, import
+        driver.switch_to.window(driver.window_handles[-1])
+        driver.get(f"{EXT}/options/options.html")
+        wait(lambda: driver.find_elements(By.CSS_SELECTOR, ".key-btn"))
+        before = ext_call("return await browser.storage.local.get(['settings', 'sites', 'positions', 'lastSpeed', 'stats']);")
+        for f in downloads.glob("*"):
+            f.unlink()
+        driver.find_element(By.ID, "exportBtn").click()
+        saved = wait(lambda: [f for f in downloads.glob("tempo-settings-*.json") if f.stat().st_size > 0], 8)
+        check("Export saves a dated .json file", bool(saved), list(downloads.glob("*")))
+        backup = json.loads(saved[0].read_text(encoding="utf-8")) if saved else {}
+        check("the file holds the settings, the speeds per site, and nothing about what was watched",
+              backup.get("tempo") == 1 and backup.get("version") == "0.1.7" and backup.get("settings", {}).get("keys", {}).get("faster") == "f"
+              and backup.get("sites") == before.get("sites") and sorted(backup) == ["exported", "positions", "settings", "sites", "tempo", "version"],
+              sorted(backup))
+        ext_call("""
+          const { settings, sites } = await browser.storage.local.get(['settings', 'sites']);
+          settings.step = 0.5; settings.keys.faster = 'k'; settings.blockedSites = ['example.org'];
+          await browser.storage.local.set({ settings, sites: { 'other.example': 3 }, positions: { 'other.example': [0.5, 0.5] } });
+          return true;""")
+        junk = downloads / "notes.json"
+        junk.write_text('{"hello": "world"}', encoding="utf-8")
+        driver.find_element(By.ID, "importFile").send_keys(str(junk))
+        check("a file that is not a Tempo backup is refused and changes nothing",
+              wait(lambda: "not a Tempo backup" in driver.find_element(By.ID, "backupMsg").text, 4)
+              and not driver.find_element(By.ID, "importBox").is_displayed()
+              and ext_call("return (await browser.storage.local.get('settings')).settings.step;") == 0.5, driver.find_element(By.ID, "backupMsg").text)
+        driver.find_element(By.ID, "importFile").send_keys(str(saved[0]))
+        said = wait(lambda: driver.find_element(By.ID, "importBox").is_displayed() and driver.find_element(By.ID, "importText").text, 4) or ""
+        check("a backup is shown first: what it holds, and that it replaces what is set now",
+              saved[0].name in said and "speeds for 1 site" in said and "replaces what is set now" in said
+              and ext_call("return (await browser.storage.local.get('settings')).settings.step;") == 0.5, said)
+        driver.find_element(By.ID, "importNo").click()
+        check("Cancel changes nothing", ext_call("return (await browser.storage.local.get('settings')).settings.keys.faster;") == "k"
+              and "Nothing was changed" in driver.find_element(By.ID, "backupMsg").text)
+        driver.find_element(By.ID, "importFile").send_keys(str(saved[0]))
+        wait(lambda: driver.find_element(By.ID, "importBox").is_displayed(), 4)
+        driver.find_element(By.ID, "importYes").click()
+        now = wait(lambda: (lambda s: s if s.get("settings", {}).get("step") == before["settings"]["step"] else None)(
+            ext_call("return await browser.storage.local.get(['settings', 'sites', 'positions', 'lastSpeed', 'stats']);")), 4) or {}
+        check("'Replace my settings' brings back the settings, shortcuts and site speeds exactly",
+              now.get("settings") == before.get("settings") and now.get("sites") == before.get("sites") and now.get("positions") in (None, {}),
+              {k: now.get(k) for k in ("sites", "positions")})
+        check("the time-saved counter is left alone", now.get("stats") == before.get("stats"), now.get("stats"))
+        check("the page shows the restored values", driver.find_element(By.ID, "step").get_attribute("value") == str(before["settings"]["step"])
+              and "127.0.0.1" in driver.find_element(By.ID, "sites").text, driver.find_element(By.ID, "step").get_attribute("value"))
+        driver.find_element(By.CSS_SELECTOR, "#backupPaste summary").click()
+        text = wait(lambda: driver.find_element(By.ID, "backupText").get_attribute("value"), 4) or ""
+        check("'copy and paste' shows the same backup as text", text.startswith("{") and json.loads(text).get("sites") == before.get("sites"), text[:60])
+        edited = json.loads(text)
+        edited["settings"]["favoriteSpeed"] = 99
+        edited["settings"]["remember"] = "sometimes"
+        edited["settings"]["nonsense"] = True
+        edited["sites"]["bad host!"] = 2
+        edited["sites"]["fine.example"] = 2.5
+        js("document.getElementById('backupText').value = arguments[0];", json.dumps(edited))
+        driver.find_element(By.ID, "backupImportText").click()
+        wait(lambda: driver.find_element(By.ID, "importBox").is_displayed(), 4)
+        driver.find_element(By.ID, "importYes").click()
+        got = wait(lambda: (lambda s: s if s.get("sites", {}).get("fine.example") == 2.5 else None)(
+            ext_call("return await browser.storage.local.get(['settings', 'sites']);")), 4) or {}
+        check("pasted text is imported too, and values that make no sense are put right or dropped",
+              got.get("settings", {}).get("favoriteSpeed") == 16 and got.get("settings", {}).get("remember") == "site"
+              and "nonsense" not in got.get("settings", {}) and "bad host!" not in got.get("sites", {}), got.get("sites"))
+        ext_call(f"await browser.storage.local.set({json.dumps({'settings': before['settings'], 'sites': before['sites']})}); return true;")
+        driver.switch_to.window(page_handle)
+
+        # ---- skip silence
+        # /pattern.wav: sound 0-1 s, silence 1-3 s, sound 3-4 s, a short pause 4-4.3 s, sound 4.3-5.1 s,
+        # silence 5.1-8.1 s, then sound to the end (30.1 s).
+        def set_rate(r):
+            driver.switch_to.window(driver.window_handles[-1])
+            ext_call(f"await browser.runtime.sendMessage({{type: 'tempo:setRate', tabId: {tab_id}, url: '{BASE}', rate: {r}}}); return true;")
+            driver.switch_to.window(page_handle)
+
+        def silence_state():
+            driver.switch_to.window(driver.window_handles[-1])
+            try:
+                got = ext_call(f"const r = await browser.tabs.sendMessage({tab_id}, {{type: 'tempo:query'}}); return r && r.silence;")
+                return got if isinstance(got, dict) else {}
+            finally:
+                driver.switch_to.window(page_handle)
+
+        def play_through(until, hidden=False, start=0):
+            """Play /pattern.wav from `start` to the media time `until`; returns (seconds it took, samples)."""
+            js("const v = document.getElementById('main'); v.pause(); v.currentTime = arguments[0]; window.samples.length = 0;", start)
+            time.sleep(0.3)
+            t0 = time.time()
+            js("document.getElementById('main').play();")
+            if hidden:
+                driver.switch_to.window(driver.window_handles[-1])  # the player's tab is now behind another one
+            took = None
+            while time.time() - t0 < 40:
+                if hidden:
+                    time.sleep(0.2)
+                    driver.switch_to.window(page_handle)
+                    pos = js("return document.getElementById('main').currentTime")
+                    if pos < until:
+                        driver.switch_to.window(driver.window_handles[-1])
+                else:
+                    pos = js("return document.getElementById('main').currentTime")
+                if pos >= until:
+                    took = time.time() - t0
+                    break
+                time.sleep(0.03)
+            if hidden:
+                driver.switch_to.window(page_handle)
+            js("document.getElementById('main').pause();")
+            return took, js("return window.samples")
+
+        def rates(samples, a, b):
+            return [s[2] for s in samples if a <= s[1] <= b]
+
+        def load_silence(kind="1"):
+            driver.get(BASE + "?silence=" + kind)
+            driver.execute_async_script("const d = arguments[arguments.length - 1]; window.ready.then(() => d(true));")
+
+        load_silence()
+        set_rate(1)
+        check("the test sound is long enough to count (30 s or more)", js("return document.getElementById('main').duration") >= 30)
+        took, s = play_through(3.4)
+        check("skip silence is off until it is switched on: a 2 s pause plays at 1x like the rest",
+              took is not None and took > 3.2 and bool(s) and all(abs(x[2] - 1) < 1e-9 for x in s) and silence_state().get("on") is False,
+              (took, sorted(set(x[2] for x in s))))
+
+        driver.switch_to.window(driver.window_handles[-1])
+        driver.get(f"{EXT}/popup/popup.html?tab={tab_id}")
+        wait(lambda: driver.find_element(By.ID, "silenceSite").text == "127.0.0.1")
+        check("the popup has a 'Skip silence on this site' switch, off to begin with",
+              not driver.find_element(By.ID, "silenceOn").is_selected() and not driver.find_element(By.ID, "silenceInfo").is_displayed())
+        driver.find_element(By.ID, "silenceOn").click()
+        check("switching it on is remembered for the site", wait(lambda: ext_call(
+            "return (await browser.storage.local.get('settings')).settings.silenceSites;") == ["127.0.0.1"], 4))
+        check("the popup says when it starts", "Starts when something plays with sound" in driver.find_element(By.ID, "silenceInfo").text
+              and "0.5 s" in driver.find_element(By.ID, "silenceInfo").text and "3×" in driver.find_element(By.ID, "silenceInfo").text,
+              driver.find_element(By.ID, "silenceInfo").text)
+        driver.switch_to.window(page_handle)
+
+        took, s = play_through(8.6)
+        tones = rates(s, 0.25, 0.9) + rates(s, 3.45, 3.9) + rates(s, 4.5, 5.0) + rates(s, 8.45, 8.6)
+        check("with it on, the pauses of 2 s and 3 s play at the silence speed (3x)",
+              bool(rates(s, 1.9, 2.7)) and all(abs(r - 3) < 0.001 for r in rates(s, 1.9, 2.7))
+              and bool(rates(s, 6.0, 7.8)) and all(abs(r - 3) < 0.001 for r in rates(s, 6.0, 7.8)),
+              (sorted(set(rates(s, 1.9, 2.7))), sorted(set(rates(s, 6.0, 7.8)))))
+        check("sound plays at the chosen speed", len(tones) > 100 and all(r < 1.01 for r in tones), sorted(set(tones)))
+        first_fast = min((x[1] for x in s if x[2] > 2 and 1.0 < x[1] < 3.0), default=None)
+        check("a pause is only skipped once it has lasted half a second", first_fast is not None and 1.42 <= first_fast <= 1.75, first_fast)
+        check("a short pause (0.3 s) is not skipped", not any(r > 1.5 for r in rates(s, 3.9, 4.45)), sorted(set(rates(s, 3.9, 4.45))))
+        late = [max((x[1] for x in s if x[2] > 2 and a - 0.5 < x[1] < a + 1), default=None) for a in (3.0, 8.1)]
+        check("normal speed is back within about a tenth of a second of sound returning",
+              all(v is not None and v <= a + 0.22 for v, a in zip(late, (3.0, 8.1))), late)
+        check("the pauses took a third of their time: 8.6 s of sound and silence played in about 6 s",
+              took is not None and 5.5 <= took <= 6.9, took)
+        check("a player that is listened to plays a hair off 1x, which keeps Firefox from replaying old sound at each skip",
+              all(abs(r - 1.0001) < 1e-6 for r in tones), sorted(set(tones)))
+        check("listening does not take the player's sound: no AudioContext has routed it, so a volume add-on still can",
+              all(x[3] == 0 for x in s))
+        state_now = silence_state()
+        check("the page reports that it is listening", state_now.get("on") is True and state_now.get("status") == "listening", state_now)
+        driver.switch_to.window(driver.window_handles[-1])
+        driver.get(f"{EXT}/popup/popup.html?tab={tab_id}")
+        check("and the popup says so, with the pause length and the speed",
+              wait(lambda: driver.find_element(By.ID, "silenceInfo").text == "Listening. Pauses longer than 0.5 s play at 3×.", 4),
+              driver.find_element(By.ID, "silenceInfo").text)
+        check("the popup still shows the chosen speed as 1x", driver.find_element(By.ID, "rate").text == "1×", driver.find_element(By.ID, "rate").text)
+        driver.switch_to.window(page_handle)
+        pill = in_page(PILL)
+        check("so does the on-video control", isinstance(pill, dict) and pill["text"] == "1×", pill)
+
+        took, s = play_through(3.4, hidden=True)
+        check("it keeps working while the tab is behind another one (a podcast in the background)",
+              took is not None and bool(rates(s, 1.9, 2.7)) and all(abs(r - 3) < 0.001 for r in rates(s, 1.9, 2.7))
+              and all(r < 1.01 for r in rates(s, 3.3, 3.4)), (took, sorted(set(rates(s, 1.9, 2.7)))))
+
+        js("const v = document.getElementById('main'); v.pause(); v.currentTime = 10.3; window.samples.length = 0; v.play();")  # in the long pause
+        wait(lambda: abs(main_rate() - 3) < 0.001, 4)
+        skipping = in_page(PILL)
+        focus_page()
+        hold(True)
+        check("the hold key takes over during a skipped pause", near(main_rate, 2.5), main_rate())
+        hold(False)
+        check("and the pause is skipped again once it is let go", wait(lambda: abs(main_rate() - 3) < 0.001, 4) is True, main_rate())
+        check("the on-video control shows a pause being skipped", isinstance(skipping, dict) and "skip" in skipping["cls"].split() and skipping["text"] == "3×",
+              skipping)
+        js("document.getElementById('main').pause();")
+        check("nothing about a skipped pause is remembered as the site's speed", stored("sites").get("127.0.0.1") is None, stored("sites"))
+
+        set_rate(3)
+        took, s = play_through(3.3)
+        check("at a chosen speed as fast as the silence speed nothing changes during a pause",
+              bool(s) and all(abs(x[2] - 3) < 0.001 for x in s), sorted(set(x[2] for x in s)))
+        driver.switch_to.window(driver.window_handles[-1])
+        driver.get(f"{EXT}/popup/popup.html?tab={tab_id}")
+        check("and the popup says why", wait(lambda: "Nothing to skip at this speed" in driver.find_element(By.ID, "silenceInfo").text, 4),
+              driver.find_element(By.ID, "silenceInfo").text)
+        driver.switch_to.window(page_handle)
+        set_rate(1.5)
+        took, s = play_through(3.4)
+        check("at 1.5x pauses are skipped at 3x and sound plays at exactly 1.5x",
+              bool(rates(s, 1.9, 2.7)) and all(abs(r - 3) < 0.001 for r in rates(s, 1.9, 2.7))
+              and all(abs(r - 1.5) < 1e-9 for r in rates(s, 0.25, 0.9) + rates(s, 3.3, 3.4)), sorted(set(x[2] for x in s)))
+        set_rate(1)
+
+        # the key: none until the user picks one
+        driver.switch_to.window(driver.window_handles[-1])
+        driver.get(f"{EXT}/options/options.html")
+        wait(lambda: len(driver.find_elements(By.CSS_SELECTOR, ".key-btn")) == 9)
+        rows = js("return [...document.querySelectorAll('.key-row')].map((r) => [r.querySelector('span').textContent, r.querySelector('button').textContent]);")
+        check("settings list a skip-silence shortcut that has no key until one is chosen",
+              rows[-1] == ["Skip silence on this site (on / off)", "off"], rows[-1])
+        card = driver.find_element(By.ID, "silenceCard").text
+        check("settings explain skip silence, its limits, and list the sites where it is on",
+              "plays faster through the pauses" in card and "about a tenth of a second" in card and "copy-protected" in card
+              and driver.find_element(By.ID, "silenceSites").get_attribute("value") == "127.0.0.1"
+              and driver.find_element(By.ID, "silenceSpeed").get_attribute("value") == "3"
+              and driver.find_element(By.ID, "silenceMin").get_attribute("value") == "0.5"
+              and driver.find_element(By.ID, "silenceLevel").get_attribute("value") == "normal", card[:80])
+        driver.find_elements(By.CSS_SELECTOR, ".key-btn")[8].click()
+        ActionChains(driver).send_keys("q").perform()
+        wait(lambda: ext_call("return (await browser.storage.local.get('settings')).settings.keys.skipSilence;") == "q", 4)
+        driver.switch_to.window(page_handle)
+        js("document.getElementById('main').play();")
+        focus_page()
+        keys("q")
+        check("the chosen key switches skip silence off for the site", wait(lambda: stored("settings")["silenceSites"] == [], 4), stored("settings")["silenceSites"])
+        check("a player that is no longer listened to plays at exactly 1x again", wait(lambda: main_rate() == 1, 4) is True, main_rate())
+        noted = in_page(PILL)
+        focus_page()
+        keys("q")
+        check("and on again", wait(lambda: stored("settings")["silenceSites"] == ["127.0.0.1"], 4), stored("settings")["silenceSites"])
+        check("the on-video control says which way it went", isinstance(noted, dict) and noted["text"] == "Skip silence off", noted)
+        js("document.getElementById('main').pause();")
+
+        # a player whose sound comes from another site that does not share it
+        load_silence("cross")
+        js("document.getElementById('main').play();")
+        wait(lambda: js("return document.getElementById('main').currentTime") > 1.2, 8)
+        state_now = wait(lambda: (lambda st: st if st.get("status") == "blocked" else None)(silence_state()), 5) or silence_state()
+        check("sound from another site that does not share it: Tempo does not try to listen", state_now.get("status") == "blocked", state_now)
+        wait(lambda: js("return document.getElementById('main').currentTime") > 2.8, 8)
+        s = js("return window.samples")
+        check("that player is left exactly as it was: 1x through sound and silence",
+              len(s) > 100 and all(x[2] == 1 for x in s), sorted(set(x[2] for x in s)))
+        js("document.getElementById('main').pause();")
+        driver.switch_to.window(driver.window_handles[-1])
+        driver.get(f"{EXT}/popup/popup.html?tab={tab_id}")
+        check("the popup says that Tempo can't listen to it, and why",
+              wait(lambda: "can't listen to this player" in driver.find_element(By.ID, "silenceInfo").text, 4)
+              and "another site" in driver.find_element(By.ID, "silenceInfo").text, driver.find_element(By.ID, "silenceInfo").text)
+        driver.find_element(By.ID, "silenceOn").click()
+        wait(lambda: ext_call("return (await browser.storage.local.get('settings')).settings.silenceSites;") == [], 4)
+        driver.switch_to.window(page_handle)
+        set_rate(1.5)
+
         # ---- stats flush (page hidden -> flush)
         load()
         time.sleep(4)
@@ -606,6 +1016,7 @@ def main():
         httpd.shutdown()
         if unpacked:
             shutil.rmtree(unpacked, ignore_errors=True)
+        shutil.rmtree(downloads, ignore_errors=True)
     sys.exit(1 if failed else 0)
 
 

@@ -20,7 +20,17 @@ scraping), so it should need very little upkeep.
   tab is hidden, reaches every frame of the tab like the other keys, and speeds a live stream up
   only while it is down. Someone updating who already uses A for another shortcut keeps that:
   the hold key then stays off until they give it a key
-- Small on-video control (always faint / flash on change / hidden), tap-to-open on Android
+- Small on-video control (always faint / flash on change / hidden), tap-to-open on Android.
+  It can be dragged anywhere inside its video (mouse, pen or finger); the place is kept per
+  site as a share of the free room, so it holds in fullscreen and on a video of another size.
+  "Put it back in the corner everywhere" is in the settings
+- Skip silence, per site and off until switched on (popup switch, or a shortcut you give a key):
+  pauses longer than half a second play at the silence speed (3x unless changed), sound at your
+  speed. See "Skip silence" below for how it listens and where it can not
+- Settings backup: export to a file (or copy as text) and import on another computer or
+  profile. Covers the settings, the per-site speeds and the control's places, not the
+  time-saved counter. An import shows what it holds and asks before it replaces anything,
+  and every value in it is checked like a stored one (unknown keys dropped, numbers clamped)
 - Per-site or global speed memory; one-click "off on this site"
 - Re-applies speed when a site resets it on the next video, but adopts a speed
   you pick in the site's own player menu (optional hard lock)
@@ -31,6 +41,32 @@ scraping), so it should need very little upkeep.
   or Twitch's ~9.2e12 s) or, on YouTube, the player's own `getVideoData().isLive`
 - Toolbar badge with the tab's speed; time-saved counter
 - Injects into already-open tabs on install, so no reload needed
+
+## Skip silence
+
+How it works, measured in Firefox 147 (headless, muted, so timing and levels were measured,
+not listened to):
+
+- `mozCaptureStream()` gives a copy of a player's sound. Read through a
+  `MediaStreamAudioSourceNode` and an `AnalyserNode` into a zero-gain sink, the copy does not
+  take the sound away from the player and does not set `mozAudioCaptured`, so a volume add-on
+  (Forte) can still route the same player.
+- The level is read every 15 ms, also in a background tab (median 15 ms, longest 17 ms with
+  the tab hidden). Silence is anything well below the loud parts of what is playing (three
+  sensitivities in the settings), so a quiet recording and a loud one both work.
+- After a pause the sound is back at your speed about a tenth of a second late: Firefox has
+  already stretched that much sound for the fast speed. This can not be avoided from an
+  add-on and the settings say so.
+- Each time a player goes from exactly 1x to a faster speed, Firefox replays a fragment of the
+  sound it stretched last: a loud blip in every pause. It does not when the speed is never
+  exactly 1x, so a player Tempo listens to plays at 1.0001x in place of 1x (one second in
+  about three hours). The popup, the badge and the control still say 1x.
+- Left alone on purpose: live streams, anything shorter than 30 s, copy-protected video
+  (it can not be captured), and media that comes from another site without sharing its sound
+  (CORS): that copy is exact silence, so nothing is ever skipped on a guess. The popup says
+  which of these applies.
+- The hold key wins over a skip, and a skipped pause is never remembered as the site's speed.
+- A silence speed below 1.2 times your own speed skips nothing ("Nothing to skip at this speed").
 
 ## Layout
 
@@ -55,7 +91,7 @@ tools/release.py         build / lint / submit / status / contrib / screenshots
 ```powershell
 python tools/release.py lint                 # build + web-ext lint the zip (expect 0/0/0)
 python -m pip install selenium pillow        # once, for the tests
-python tests/e2e_firefox.py                  # 53 checks in headless Firefox
+python tests/e2e_firefox.py                  # 144 checks in headless Firefox
 python tests/screenshots.py                  # regenerate store screenshots
 ```
 

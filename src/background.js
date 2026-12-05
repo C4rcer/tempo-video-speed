@@ -1,4 +1,4 @@
-import { clampRate, formatRate, getSettings, siteKey } from "./shared/settings.js";
+import { clampRate, cleanPositions, formatRate, getSettings, saveSettings, siteKey } from "./shared/settings.js";
 
 // Serialise every read-modify-write of storage so concurrent frames never
 // lose each other's updates.
@@ -97,7 +97,8 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       return (async () => {
         const settings = await getSettings();
         const site = siteKey(tab ? tab.url : "");
-        return { settings, site, rate: await rateFor(site, settings) };
+        const { positions = {} } = await browser.storage.local.get("positions");
+        return { settings, site, rate: await rateFor(site, settings), pos: (site && positions[site]) || [0, 0] };
       })();
     case "tempo:setRate": {
       // From the popup (explicit tabId/url; an extension page opened in a tab
@@ -124,6 +125,28 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       // follows. Nothing is stored: a hold is never remembered.
       if (tab) broadcast(tab.id, { type: "tempo:hold", on: !!msg.on, from: msg.from });
       return undefined;
+    case "tempo:setPos": {
+      // The on-video control was dragged: remember its place for the site.
+      const site = siteKey(tab ? tab.url : "");
+      if (!site) return undefined;
+      return serial(async () => {
+        const { positions = {} } = await browser.storage.local.get("positions");
+        const next = cleanPositions({ ...positions, [site]: msg.pos });
+        if (next[site] && !next[site][0] && !next[site][1]) delete next[site]; // back in its corner
+        await browser.storage.local.set({ positions: next });
+      });
+    }
+    case "tempo:toggleSilence": {
+      // The skip-silence key: on or off for the site of this tab.
+      const site = siteKey(tab ? tab.url : "");
+      if (!site) return undefined;
+      return serial(async () => {
+        const settings = await getSettings();
+        const list = settings.silenceSites.filter((s) => s !== site);
+        if (list.length === settings.silenceSites.length) list.push(site);
+        await saveSettings({ silenceSites: list });
+      });
+    }
     case "tempo:stats":
       return addStats(Number(msg.watched) || 0, Number(msg.saved) || 0);
     default:

@@ -134,6 +134,20 @@
         document.body.append(a);
       }
       window.ready = Promise.resolve("keys");
+    } else if (params.has("silence")) {
+      // Speech-like sound with pauses of known length, served as a real file by
+      // the test server (/pattern.wav). ?silence=cross loads it from another
+      // site without sharing headers: Firefox then lets no add-on listen to it.
+      document.getElementById("extras").remove();
+      const main = document.getElementById("main");
+      const host = params.get("silence") === "cross" ? "http://tempo-other.test:" + location.port : "";
+      main.src = host + "/pattern.wav";
+      // Every 10 ms: [clock, position, speed, routed by an AudioContext?]. The test reads it back.
+      window.samples = [];
+      setInterval(() => {
+        if (!main.paused && !main.ended) window.samples.push([performance.now(), main.currentTime, main.playbackRate, main.mozAudioCaptured ? 1 : 0]);
+      }, 10);
+      window.ready = new Promise((resolve) => main.addEventListener("loadeddata", () => resolve("silence"), { once: true }));
     } else if (params.has("relay")) {
       // Only an embedded player: keys pressed in the top page must reach the iframe.
       document.getElementById("mainPlayer").remove();

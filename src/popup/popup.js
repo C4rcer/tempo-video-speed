@@ -105,6 +105,45 @@ async function onSiteToggle(e) {
   settings = await saveSettings({ blockedSites: Array.from(blocked) });
   setControlsEnabled(on && settings.enabled);
   $("mediaInfo").textContent = on ? "" : "Tempo is off here. Videos play at the site's own speed.";
+  $("silenceOn").disabled = !on || !settings.enabled;
+  showSilence(null);
+}
+
+// What skip silence is doing on this page, in one line under its switch.
+// `sil` is the page's own report ({ on, status }), or null when there is none yet.
+function showSilence(sil) {
+  const info = $("silenceInfo");
+  const on = $("silenceOn").checked && !$("silenceOn").disabled;
+  info.hidden = !on;
+  if (!on) return;
+  const speed = formatRate(settings.silenceSpeed) + "×";
+  const status = sil && sil.on ? sil.status : "";
+  const lines = {
+    listening: `Listening. Pauses longer than ${settings.silenceMin} s play at ${speed}.`,
+    starting: "Listening starts with the first sound.",
+    blocked: "Tempo can't listen to this player: its sound comes from another site that doesn't share it.",
+    protected: "Tempo can't listen to this player: it is copy-protected.",
+    live: "Not used on live streams.",
+    short: "Not used on clips shorter than 30 seconds.",
+  };
+  let text = lines[status] || `Starts when something plays with sound. Pauses longer than ${settings.silenceMin} s then play at ${speed}.`;
+  if (status === "listening" && rate * 1.2 > settings.silenceSpeed) {
+    text = `Nothing to skip at this speed: silences play at ${speed}, which is no faster. Raise it in the settings.`;
+  }
+  info.textContent = text;
+}
+
+async function onSilenceToggle(e) {
+  const on = e.target.checked;
+  const list = settings.silenceSites.filter((s) => s !== site);
+  if (on) list.push(site);
+  settings = await saveSettings({ silenceSites: list });
+  showSilence(null);
+  // The page starts listening when something plays: ask it how that went.
+  setTimeout(async () => {
+    const st = tab ? await query() : null;
+    if (st) showSilence(st.silence);
+  }, 700);
 }
 
 async function init() {
@@ -117,6 +156,7 @@ async function init() {
   $("btnFaster").addEventListener("click", () => setRate(rate + (Number(settings.step) || 0.1)));
   $("slider").addEventListener("input", (e) => setRate(e.target.value));
   $("siteEnabled").addEventListener("change", onSiteToggle);
+  $("silenceOn").addEventListener("change", onSilenceToggle);
 
   settings = await getSettings();
   renderPresets();
@@ -135,14 +175,18 @@ async function init() {
     notice("Firefox doesn't let add-ons run on this page. Open a page with a video to use Tempo.");
     setControlsEnabled(false);
     $("siteEnabled").disabled = true;
+    $("silenceOn").disabled = true;
     tab = null;
     render();
     return;
   }
 
   $("siteName").textContent = site === "file" ? "local files" : site;
+  $("silenceSite").textContent = site === "file" ? "local files" : site;
   const siteOn = !settings.blockedSites.includes(site);
   $("siteEnabled").checked = siteOn;
+  $("silenceOn").checked = settings.silenceSites.includes(site);
+  $("silenceOn").disabled = !siteOn || !settings.enabled;
 
   if (!settings.enabled) {
     const b = document.createElement("button");
@@ -152,6 +196,8 @@ async function init() {
       settings = await saveSettings({ enabled: true });
       $("notice").hidden = true;
       setControlsEnabled(!settings.blockedSites.includes(site));
+      $("silenceOn").disabled = settings.blockedSites.includes(site);
+      showSilence(null);
     });
     notice("Tempo is paused on every site.", b);
     setControlsEnabled(false);
@@ -187,6 +233,7 @@ async function init() {
     rate = clampRate(await storedRate());
     if (granted) $("mediaInfo").textContent = "Reload this page to let Tempo control its videos.";
   }
+  showSilence(st ? st.silence : null);
   render();
 }
 
