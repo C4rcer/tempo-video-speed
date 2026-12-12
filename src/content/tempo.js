@@ -82,7 +82,10 @@
     const nodes = queued;
     queued = [];
     for (const n of nodes) if (n.isConnected) scan(n);
-    for (const el of media) if (!el.isConnected) detach(el);
+    for (const el of media) {
+      if (!el.isConnected) detach(el);
+      else reconnectOverlay(el);
+    }
   }
 
   // ------------------------------------------------------------ media
@@ -743,7 +746,10 @@
     .pill.drag .rate { cursor: grabbing; }
     button { all: unset; display: none; box-sizing: border-box; width: 22px; height: 22px; border-radius: 5px;
       text-align: center; line-height: 22px; font-size: 14px; color: #fff; background: rgba(255,255,255,.14); cursor: pointer; }
-    .pill:hover button, .pill.open button { display: inline-block; }
+    .pill.open button { display: inline-block; }
+    /* A touch screen hovers whatever is tapped, which would show the buttons
+       under the finger in the middle of the tap. */
+    @media (hover: hover) { .pill:hover button { display: inline-block; } }
     .pill.drag button { display: none; }
     button:hover { background: rgba(167, 139, 250, .55); }
   `;
@@ -791,8 +797,13 @@
     // a video of another size, and it is remembered for the site.
     let drag = null;
     let dragged = false; // the click that ends a drag must not press a button or open the control
+    // A touch or pen press on a closed control only opens it, even if a button
+    // showed up under it meanwhile (a touch screen on which the page counts as
+    // hovered by a mouse, for example).
+    let pressedClosed = false;
     pill.addEventListener("pointerdown", (ev) => {
       dragged = false; // a new press: whatever the last one did is over
+      pressedClosed = ev.pointerType !== "mouse" && !pill.classList.contains("open");
       if (ev.button !== 0) return;
       drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, moving: false };
     });
@@ -839,8 +850,9 @@
             return;
           }
           const b = ev.target.closest && ev.target.closest("button");
-          if (b) run(b.dataset.a);
+          if (b && !pressedClosed) run(b.dataset.a);
           else pill.classList.toggle("open");
+          pressedClosed = false;
         }
       });
     }
@@ -853,7 +865,7 @@
     // closedW/H: the size of the control when it shows only the speed. Its
     // place is worked out from that size, so it does not shift when the
     // buttons appear under the pointer.
-    st.ui = { host, pill, rate, ro, flashTimer: null, note: "", closedW: 54, closedH: 28 };
+    st.ui = { host, pill, rate, ro, flashTimer: null, note: "", closedW: 54, closedH: 28, lifts: 0 };
     position(el, host, pill);
     updateOverlay(el);
   }
@@ -884,10 +896,87 @@
   }
 
   function position(el, host, pill) {
-    host.style.setProperty("top", el.offsetTop + "px", "important");
-    host.style.setProperty("left", el.offsetLeft + "px", "important");
+    // In fullscreen only what is inside the fullscreen element shows: a host
+    // lifted out of it (see liftIfCovered) goes back next to its video first.
+    const fs = document.fullscreenElement;
+    if (fs && host.parentNode !== el.parentNode && fs.contains(el) && !fs.contains(host)) {
+      el.parentNode.insertBefore(host, el);
+      state.get(el).ui.lifts = 0;
+    }
+    const [left, top] = hostOffset(el, host);
+    host.style.setProperty("top", top + "px", "important");
+    host.style.setProperty("left", left + "px", "important");
     pill.classList.toggle("gone", !bigEnough(el) || overlaysHidden || settings.overlay === "hidden");
     placePill(el);
+    liftIfCovered(el);
+  }
+
+  // Where the host goes to sit on its video's top left corner. Next to the
+  // video the two share a containing block; a lifted host is placed from the
+  // boxes on screen.
+  function hostOffset(el, host) {
+    if (host.parentNode === el.parentNode) return [el.offsetLeft, el.offsetTop];
+    const v = el.getBoundingClientRect();
+    const cb = host.offsetParent;
+    if (!cb || (cb === document.body && getComputedStyle(cb).position === "static")) {
+      return [v.left + window.scrollX, v.top + window.scrollY];
+    }
+    const c = cb.getBoundingClientRect();
+    return [v.left - c.left - cb.clientLeft + cb.scrollLeft, v.top - c.top - cb.clientTop + cb.scrollTop];
+  }
+
+  // The host starts next to its video, so it stacks with the video. Some
+  // players lay a layer of their own over the video that takes every tap
+  // (YouTube's mobile site does, even while its controls are hidden): the
+  // control shows there but cannot be pressed. Then the host moves to the end
+  // of the nearest element that holds both the video and that layer, where
+  // it stacks above the layer. Only inside the player: a page-wide layer (a
+  // cookie banner, a menu, a header the video scrolled under) stays on top.
+  function liftIfCovered(el) {
+    const st = state.get(el);
+    if (!st || !st.ui || st.ui.lifts >= 3) return;
+    const { host, pill } = st.ui;
+    if (!host.isConnected || pill.classList.contains("gone")) return;
+    const b = pill.getBoundingClientRect();
+    const x = b.left + b.width / 2;
+    const y = b.top + b.height / 2;
+    // Hit testing only sees what is on screen.
+    if (!b.width || x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return;
+    const root = host.getRootNode();
+    const hit = (root.elementFromPoint ? root : document).elementFromPoint(x, y);
+    if (!hit || hit.contains(host) || hit.getRootNode() !== root) return;
+    let box = host.parentNode;
+    while (box && box !== root && !box.contains(hit)) box = box.parentNode;
+    const fs = document.fullscreenElement;
+    if (fs && box && box !== fs && box.contains(fs) && fs.contains(el)) box = fs;
+    if (!box || box === root || box === document.body || box === document.documentElement || shadowOf(box)) return;
+    const v = el.getBoundingClientRect();
+    if (box.getBoundingClientRect().height > v.height * 1.5 + 100) return;
+    st.ui.lifts += 1;
+    box.append(host);
+    st.ui.ro.observe(box);
+    position(el, host, pill);
+  }
+
+  // A page that redraws part of its player can take the host away with it
+  // (more likely once it was lifted): put it back next to its video.
+  function reconnectOverlay(el) {
+    const st = state.get(el);
+    if (!st || !st.ui || st.ui.host.isConnected || !el.parentNode) return;
+    st.ui.lifts = 0;
+    el.parentNode.insertBefore(st.ui.host, el);
+    position(el, st.ui.host, st.ui.pill);
+  }
+
+  // A press meant for the control that went to something laid over it: lift
+  // the control now, so that the next press reaches it.
+  function onPressAnywhere(e) {
+    for (const el of media) {
+      const st = state.get(el);
+      if (!st || !st.ui || e.target === st.ui.host) continue;
+      const b = st.ui.pill.getBoundingClientRect();
+      if (e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) liftIfCovered(el);
+    }
   }
 
   function updateOverlay(el) {
@@ -989,6 +1078,7 @@
       }, true);
     }
     window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPressAnywhere, true);
     // A key that is held must be seen coming up. When this window cannot see
     // that any more (it lost the keyboard, was hidden or is going away), the
     // hold ends.
@@ -1011,6 +1101,7 @@
     }
     if (observer) observer.disconnect();
     window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("pointerdown", onPressAnywhere, true);
     window.removeEventListener("keyup", onKeyUp, true);
     window.removeEventListener("blur", dropHold);
     window.removeEventListener("pagehide", dropHold);

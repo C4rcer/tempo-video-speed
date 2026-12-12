@@ -22,6 +22,9 @@ from pathlib import Path
 
 from selenium import webdriver
 from selenium.webdriver.common.action_chains import ActionChains
+from selenium.webdriver.common.actions import interaction
+from selenium.webdriver.common.actions.action_builder import ActionBuilder
+from selenium.webdriver.common.actions.pointer_input import PointerInput
 from selenium.webdriver.common.by import By
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.firefox.service import Service
@@ -234,6 +237,7 @@ def main():
         unpacked = Path(tempfile.mkdtemp(prefix="tempo-e2e-"))
         with zipfile.ZipFile(zips[-1]) as z:
             z.extractall(unpacked)
+        version = json.loads((unpacked / "manifest.json").read_text(encoding="utf-8"))["version"]
         driver.execute("INSTALL_ADDON", {"path": str(unpacked), "temporary": True})
         time.sleep(1.0)
 
@@ -746,6 +750,136 @@ def main():
         check("'Back to the corner everywhere' puts it back at once, without a reload",
               isinstance(back, dict) and abs(back["y"] - 10) < 2 and stored("positions") in (None, {}), (back, stored("positions")))
 
+        # ---- a player that lays a layer of its own over the video (YouTube's mobile site does, even while its
+        # controls are hidden): the control moves up into the player, above that layer, so it can be pressed
+        COVER = """
+          const host = content.document.querySelector('#mainPlayer [data-tempo-overlay]');
+          const pill = host && host.openOrClosedShadowRoot.querySelector('.pill');
+          if (!pill) return null;
+          const mid = (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+          const v = content.document.getElementById('main').getBoundingClientRect();
+          const r = pill.getBoundingClientRect();
+          const [cx, cy] = mid(pill);
+          const fs = content.document.fullscreenElement;
+          return { parent: host.parentNode.id, onTop: content.document.elementFromPoint(cx, cy) === host, fs: fs ? fs.id : null,
+                   x: r.left - v.left, y: r.top - v.top, w: r.width, left: r.left, cx, cy, open: pill.classList.contains('open'),
+                   rate: mid(pill.querySelector('.rate')), faster: mid(pill.querySelector('[data-a=faster]')) };"""
+
+        def cover():
+            got = in_page(COVER)
+            return got if isinstance(got, dict) else {"error": got}
+
+        def mouse_at(x, y, click=False):
+            """The mouse to a point in the window, and a click there."""
+            ab = ActionBuilder(driver)
+            ab.pointer_action.move_to_location(int(x), int(y))
+            if click:
+                ab.pointer_action.click()
+            ab.perform()
+            time.sleep(0.4)
+
+        def tap_at(x, y):
+            """A finger's tap, as on a touch screen."""
+            ab = ActionBuilder(driver, mouse=PointerInput(interaction.POINTER_TOUCH, "finger"))
+            ab.pointer_action.move_to_location(int(x), int(y)).pointer_down().pause(0.06).pointer_up()
+            ab.perform()
+            ab.clear_actions()
+            time.sleep(0.4)
+
+        def close_control():
+            """Start a check from a closed control, whatever the one before left."""
+            in_page("const h = content.document.querySelector('#mainPlayer [data-tempo-overlay]'); if (!h) return false;"
+                    " h.openOrClosedShadowRoot.querySelector('.pill').classList.remove('open'); return true;")
+
+        def playing_at():
+            return (main_rate(), js("return document.getElementById('main').currentTime"))
+
+        def same(a, b):
+            return abs(a[0] - b[0]) < 0.001 and abs(a[1] - b[1]) < 0.05
+
+        load(BASE + "?covered=1")
+        mouse_at(5, 5)  # the mouse away from the control
+        c = wait(lambda: (lambda p: p if p.get("parent") == "mainPlayer" else None)(cover()), 5) or cover()
+        check("a control covered by the player's own layer moves up into the player", c.get("parent") == "mainPlayer", c)
+        check("there it is on top of the layer, at its usual place on the video",
+              c.get("onTop") is True and abs(c.get("x", -99) - 10) < 2 and abs(c.get("y", -99) - 10) < 2, c)
+        r0 = main_rate()
+        mouse_at(c.get("cx", 1), c.get("cy", 1))
+        mouse_at(*cover().get("faster", (1, 1)), click=True)
+        check("its + button works through the layer, the layer gets no press, and the video keeps playing",
+              wait(lambda: abs(main_rate() - (r0 + 0.1)) < 0.001, 3) is True and js("return window.layerPresses") == 0
+              and js("return !document.getElementById('main').paused"), (r0, main_rate(), js("return window.layerPresses")))
+
+        # Touch: a tap on the closed control only opens it, even where a button shows up under the finger in the
+        # middle of the tap (the tapped spot counts as hovered), and a tap on the speed closes it again.
+        mouse_at(5, 5)
+        close_control()
+        js("const v = document.getElementById('main'); v.pause(); v.currentTime = 3;")
+        c = wait(lambda: (lambda p: p if p.get("open") is False else None)(cover()), 3) or cover()
+        was = playing_at()
+        tap_at(c.get("left", 1) + 12, c.get("cy", 1))  # where the rewind button shows up
+        tapped = cover()
+        check("a finger tap on the closed control opens it, even where a button shows up under the finger, and presses nothing",
+              tapped.get("open") is True and same(playing_at(), was) and js("return window.layerPresses") == 0, (tapped, was, playing_at()))
+        tap_at(*tapped.get("rate", (1, 1)))
+        check("a tap on the speed closes it again", cover().get("open") is False, cover())
+
+        # A phone cannot hover at all: pointing at the control shows no buttons there, and a tap opens it.
+        def pointer_caps(value):
+            with driver.context("chrome"):
+                if value is None:
+                    driver.execute_script("Services.prefs.clearUserPref('ui.primaryPointerCapabilities');")
+                else:
+                    driver.execute_script("Services.prefs.setIntPref('ui.primaryPointerCapabilities', arguments[0]);", value)
+
+        pointer_caps(1)  # a coarse pointer that cannot hover, like a phone's touch screen
+        try:
+            phone = wait(lambda: js("return matchMedia('(hover: none)').matches"), 3)
+            mouse_at(5, 5)
+            close_control()
+            c = cover()
+            mouse_at(c.get("cx", 1), c.get("cy", 1))
+            pointed = cover()
+            check("on a device that cannot hover, pointing at the closed control shows no buttons",
+                  phone is True and c.get("open") is False and abs(pointed.get("w", 0) - c.get("w", -9)) < 1,
+                  (phone, c.get("open"), c.get("w"), pointed.get("w")))
+            mouse_at(5, 5)
+            close_control()
+            was = playing_at()
+            tap_at(c.get("left", 1) + 12, c.get("cy", 1))
+            tapped = cover()
+            check("and a tap there opens it, pressing nothing", tapped.get("open") is True and same(playing_at(), was), (tapped, was, playing_at()))
+            tap_at(*tapped.get("rate", (1, 1)))
+        finally:
+            pointer_caps(None)
+
+        # Fullscreen on the video's own box: only what is inside it shows, so the control goes back next to the video.
+        ActionChains(driver).double_click(driver.find_element(By.ID, "title")).perform()
+        full = wait(lambda: (lambda p: p if p.get("fs") == "videoBox" and p.get("parent") == "videoBox" else None)(cover()), 5) or cover()
+        check("in fullscreen the control goes back into the video's box, on top",
+              full.get("fs") == "videoBox" and full.get("parent") == "videoBox" and full.get("onTop") is True, full)
+        js("document.exitFullscreen()")
+        after_fs = wait(lambda: (lambda p: p if p.get("fs") is None and p.get("parent") == "mainPlayer" else None)(cover()), 5) or cover()
+        check("after fullscreen it moves up above the layer again", after_fs.get("parent") == "mainPlayer" and after_fs.get("onTop") is True, after_fs)
+
+        # A layer laid over the video after the control was placed: the first press goes to the layer and moves the
+        # control up, so the next one reaches it.
+        load(BASE + "?covered=late")
+        mouse_at(5, 5)
+        c = wait(lambda: (lambda p: p if p.get("parent") == "videoBox" else None)(cover()), 5) or cover()
+        check("with nothing over the video the control stays next to it", c.get("parent") == "videoBox" and c.get("onTop") is True, c)
+        js("window.addLayer()")
+        mouse_at(*c.get("rate", (1, 1)), click=True)
+        first = cover()
+        check("a layer laid over it later: the first press goes to the layer, moves the control up and opens nothing",
+              js("return window.layerPresses") == 1 and first.get("parent") == "mainPlayer" and first.get("onTop") is True
+              and first.get("open") is False, (js("return window.layerPresses"), first))
+        mouse_at(*first.get("rate", (1, 1)))  # let the hover settle before reading where the speed is
+        mouse_at(*cover().get("rate", (1, 1)), click=True)
+        second = cover()
+        check("and the next press reaches the control", js("return window.layerPresses") == 1 and second.get("open") is True,
+              (js("return window.layerPresses"), second))
+
         # ---- backup: export, change things, import
         driver.switch_to.window(driver.window_handles[-1])
         driver.get(f"{EXT}/options/options.html")
@@ -758,7 +892,7 @@ def main():
         check("Export saves a dated .json file", bool(saved), list(downloads.glob("*")))
         backup = json.loads(saved[0].read_text(encoding="utf-8")) if saved else {}
         check("the file holds the settings, the speeds per site, and nothing about what was watched",
-              backup.get("tempo") == 1 and backup.get("version") == "0.1.7" and backup.get("settings", {}).get("keys", {}).get("faster") == "f"
+              backup.get("tempo") == 1 and backup.get("version") == version and backup.get("settings", {}).get("keys", {}).get("faster") == "f"
               and backup.get("sites") == before.get("sites") and sorted(backup) == ["exported", "positions", "settings", "sites", "tempo", "version"],
               sorted(backup))
         ext_call("""

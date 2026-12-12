@@ -157,6 +157,28 @@
         f.onload = () => f.contentWindow.ready.then(resolve);
         f.src = location.pathname + "?frame=1&secs=" + SECONDS;
       });
+    } else if (params.has("covered")) {
+      // A player like YouTube's mobile site: the video sits in a box of its own,
+      // and a see-through layer that takes every press lies over it, even while
+      // the player's own controls are hidden. ?covered=late adds the layer only
+      // when the test calls addLayer(), after Tempo has placed its control.
+      document.getElementById("extras").remove();
+      const mp = document.getElementById("mainPlayer");
+      mp.innerHTML = '<div id="videoBox" style="position:relative;z-index:1;width:100%;height:100%">' +
+        '<video id="main" playsinline></video></div>';
+      const box = document.getElementById("videoBox");
+      window.layerPresses = 0;
+      window.addLayer = () => {
+        const layer = document.createElement("div");
+        layer.id = "layer";
+        layer.style.cssText = "position:absolute;inset:0;z-index:2";
+        layer.addEventListener("pointerdown", () => { window.layerPresses += 1; });
+        mp.append(layer);
+      };
+      if (params.get("covered") !== "late") window.addLayer();
+      // Fullscreen the way such a player does it: only the box with the video.
+      document.getElementById("title").addEventListener("dblclick", () => box.requestFullscreen());
+      window.ready = makeVideo("Covered player", 300).then((u) => { document.getElementById("main").src = u; return u; });
     } else {
       document.getElementById("frame").src = location.pathname + "?frame=1&secs=" + SECONDS;
       // A player inside an open shadow root, like many web-component players.
