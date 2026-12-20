@@ -20,12 +20,32 @@ const ASKS = {
   tip: "If that's worth a coffee, tips keep it maintained.",
 };
 
+// Firefox for Android loads a target=_blank link from an add-on's popup inside the popup
+// itself, and Back then closes the page and the popup together. There the link opens as a
+// normal tab and the popup closes. Everywhere else (desktop, a page in a tab) the link
+// behaves as it always did.
+function inAndroidPopup() {
+  try {
+    return /Android/i.test(navigator.userAgent)
+      && browser.extension.getViews({ type: "popup" }).includes(window);
+  } catch {
+    return false;
+  }
+}
+
+function openAsTab(e) {
+  if (!inAndroidPopup()) return;
+  e.preventDefault();
+  browser.tabs.create({ url: e.currentTarget.href }).then(() => window.close(), () => {});
+}
+
 /** Wire every element with [data-support] to open Ko-fi in a new tab. */
 export function wireSupportLinks(root = document) {
   for (const a of root.querySelectorAll("[data-support]")) {
     a.href = KOFI_URL;
     a.target = "_blank";
     a.rel = "noopener";
+    a.addEventListener("click", openAsTab);
   }
 }
 
@@ -87,6 +107,7 @@ export async function maybeShowMilestone(container, value, milestones, fact) {
     action.href = amoUrl(self);
     action.target = "_blank";
     action.rel = "noopener";
+    action.addEventListener("click", openAsTab);
   } else {
     action = pill("support-pill", "heart", "♥", "Buy me a coffee");
     action.setAttribute("data-support", "");

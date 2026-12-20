@@ -91,7 +91,7 @@ tools/release.py         build / lint / submit / status / contrib / screenshots
 ```powershell
 python tools/release.py lint                 # build + web-ext lint the zip (expect 0/0/0)
 python -m pip install selenium pillow        # once, for the tests
-python tests/e2e_firefox.py                  # 156 checks in headless Firefox
+python tests/e2e_firefox.py                  # 162 checks in headless Firefox
 python tests/screenshots.py                  # regenerate store screenshots
 ```
 

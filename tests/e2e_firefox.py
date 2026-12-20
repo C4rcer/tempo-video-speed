@@ -31,6 +31,7 @@ from selenium.webdriver.firefox.service import Service
 
 ROOT = Path(__file__).resolve().parents[1]
 ADDON_ID = "tempo-video-speed@c4rcer"
+WIDGET_ID = "tempo-video-speed_c4rcer-browser-action"  # Firefox's id for Tempo's toolbar button
 UUID = "6f1c2c1e-7e3a-4b8a-9d55-7e3a00c0ffee"
 PORT = 8931
 BASE = f"http://127.0.0.1:{PORT}/test-page.html"
@@ -60,6 +61,7 @@ def wait(fn, timeout=10.0, step=0.1):
 
 
 OTHER_HOST = "tempo-other.test"  # mapped to 127.0.0.1: the same server seen as another site
+LONG_HOST = "averyveryveryveryveryverylongsitenamewithouthyphens.test"  # a site name with nowhere to break
 # The sound for the skip-silence checks: (kind, seconds). 32.1 s in all (Tempo
 # leaves clips under 30 s alone), with one long pause from 10.1 s to 30.1 s for
 # the checks that need a skip to last a while.
@@ -212,7 +214,7 @@ def main():
     opts.set_preference("media.autoplay.default", 0)
     opts.set_preference("media.autoplay.blocking_policy", 0)
     opts.set_preference("media.volume_scale", "0.0")  # muted: the test page plays a tone, nothing should be audible
-    opts.set_preference("network.dns.localDomains", OTHER_HOST)
+    opts.set_preference("network.dns.localDomains", OTHER_HOST + "," + LONG_HOST)
     downloads = Path(tempfile.mkdtemp(prefix="tempo-dl-"))  # where "Export to a file" lands
     opts.set_preference("browser.download.folderList", 2)
     opts.set_preference("browser.download.dir", str(downloads))
@@ -652,13 +654,15 @@ def main():
         # ---- the on-video control can be dragged, and its place is remembered for the site
         load()
 
-        def in_page(code, frame=None):
+        def in_page(code, popup=False):
             """Run privileged code inside the page's process, where the control's closed shadow root can be
-            read (`content` is the page's window). Returns what the code evaluates to."""
+            read (`content` is the page's window), or with popup=True inside the real toolbar popup.
+            Returns what the code evaluates to."""
             with driver.context("chrome"):
                 driver.execute_script("""
-                  const b = gBrowser.selectedBrowser;
-                  window.__tempoTest = undefined;
+                  const b = arguments[1] ? document.querySelector("browser.webextension-popup-browser") : gBrowser.selectedBrowser;
+                  window.__tempoTest = b ? undefined : { value: null };
+                  if (!b) return;
                   const mm = b.messageManager;
                   mm.addMessageListener("tempo-test", function once(m) {
                     mm.removeMessageListener("tempo-test", once);
@@ -666,7 +670,7 @@ def main():
                   });
                   mm.loadFrameScript("data:," + encodeURIComponent(
                     "sendAsyncMessage('tempo-test', (() => { try { " + arguments[0] + " } catch (e) { return 'ERR ' + e; } })());"), false);
-                """, code)
+                """, code, popup)
                 got = wait(lambda: driver.execute_script("return window.__tempoTest"), 4)
             return got["value"] if isinstance(got, dict) else None
 
@@ -1141,6 +1145,106 @@ def main():
         time.sleep(1.0)
         stats = wait(lambda: ext_call("const {stats} = await browser.storage.local.get('stats'); return stats && stats.saved > 0 ? stats : null;"), 8)
         check("time-saved stats recorded", isinstance(stats, dict), stats)
+
+        # ---- the real toolbar popup, opened the way a user opens it
+        # Every popup check above lays popup.html out in a tab. In the real panel the popup's viewport is as
+        # wide as its body, so a phone rule such as @media (max-width: 500px) widens the panel: only here.
+        def open_real_popup(pinned):
+            """Click Tempo's button where a new install has it, in the Extensions panel, or on the toolbar
+            once pinned there. Returns where the button was."""
+            driver.switch_to.window(page_handle)
+            with driver.context("chrome"):
+                return driver.execute_async_script("""
+                  const [id, pinned, done] = arguments;
+                  (async () => {
+                    if (pinned) CustomizableUI.addWidgetToArea(id, CustomizableUI.AREA_NAVBAR);
+                    else if (gUnifiedExtensions.panel.state !== "open") {
+                      const shown = new Promise((r) => gUnifiedExtensions.panel.addEventListener("popupshown", r, { once: true }));
+                      gUnifiedExtensions.togglePanel();
+                      await shown;
+                    }
+                    const item = document.getElementById(id);
+                    if (!item) return "no toolbar item";
+                    const where = item.closest("#nav-bar") ? "nav-bar" : (item.closest("panel, toolbar") || {}).id;
+                    item.querySelector(".unified-extensions-item-action-button").click();
+                    return where;
+                  })().then(done, (e) => done("ERR " + e));""", WIDGET_ID, pinned)
+
+        def real_panel():
+            """The last widths of the real panel, read until it holds still, and what the popup measures inside it."""
+            widths = []
+
+            def still():
+                with driver.context("chrome"):
+                    widths.append(driver.execute_script("""
+                      const b = document.querySelector("browser.webextension-popup-browser");
+                      return b ? Math.round(b.getBoundingClientRect().width) : null;"""))
+                return len(widths) >= 3 and bool(widths[-1]) and widths[-1] == widths[-2] == widths[-3]
+
+            wait(still, 6, 0.25)
+            inside = in_page("const d = content.document;"
+                             " return { inner: content.innerWidth, body: d.body.offsetWidth, scroll: d.documentElement.scrollWidth };",
+                             popup=True)
+            return widths[-4:], inside
+
+        def close_real_popup():
+            with driver.context("chrome"):
+                driver.execute_async_script("""
+                  const done = arguments[arguments.length - 1];
+                  (async () => {
+                    const b = document.querySelector("browser.webextension-popup-browser");
+                    const panel = b && b.closest("panel");
+                    if (panel && panel.state === "open") panel.hidePopup();
+                    for (let i = 0; i < 60 && document.querySelector("browser.webextension-popup-browser"); i++)
+                      await new Promise((r) => setTimeout(r, 50));
+                  })().then(() => done(true), () => done(false));""")
+
+        # The site the real popup names, read once its line about the page's videos (its last step) is in.
+        popup_site = lambda: in_page(  # noqa: E731
+            "const d = content.document; return d.getElementById('mediaInfo').textContent ? d.getElementById('siteName').textContent : null;",
+            popup=True)
+        for pinned, place, spot in ((False, "the Extensions panel", "unified-extensions-panel"), (True, "the toolbar", "nav-bar")):
+            where = open_real_popup(pinned)
+            shown = wait(lambda: popup_site() == "127.0.0.1", 6)
+            check(f"the real popup opens from {place} and shows the tab's site", where == spot and shown is True, (where, popup_site()))
+            widths, inside = real_panel()
+            check(f"opened from {place}, the real panel stays 330 px wide and nothing in it sticks out: no phone rule widens it",
+                  widths[-1:] == [330] and inside == {"inner": 330, "body": 330, "scroll": 330}, (widths, inside))
+            close_real_popup()
+
+        # A site name with nowhere to break (a long host name without hyphens) wraps instead of pushing the 330 px
+        # popup sideways. The page goes back to the usual site afterwards.
+        driver.switch_to.window(page_handle)
+        load(f"http://{LONG_HOST}:{PORT}/test-page.html")
+        open_real_popup(True)
+        named = wait(lambda: popup_site() == LONG_HOST, 6)
+        widths, inside = real_panel()
+        check("a site name too long for one line wraps instead of pushing the real popup sideways",
+              named is True and widths[-1:] == [330] and inside == {"inner": 330, "body": 330, "scroll": 330}, (named, widths, inside))
+        close_real_popup()
+        driver.switch_to.window(page_handle)
+        load()
+
+        # ---- Firefox for Android shows the popup full screen: the popup laid out 360 px wide, as on a phone,
+        # in a frame on the add-on's tab. Only the class popup.js sets on Android lets it fill that width.
+        driver.switch_to.window(driver.window_handles[-1])
+        phone = ext_call(f"""
+          const f = document.createElement('iframe');
+          f.style.cssText = 'width: 360px; height: 640px; border: 0';
+          const loaded = new Promise((r) => f.addEventListener('load', r, {{ once: true }}));
+          f.src = '/popup/popup.html?tab={tab_id}';
+          document.body.append(f);
+          await loaded;
+          const d = f.contentDocument;
+          await new Promise((r) => setTimeout(r, 500));
+          const out = {{ desktop: d.body.offsetWidth }};
+          d.documentElement.classList.add('android');
+          out.android = d.body.offsetWidth;
+          out.scroll = d.documentElement.scrollWidth;
+          f.remove();
+          return out;""")
+        check("a popup 360 px wide keeps its 330 px on a computer, and fills the width on Android, with nothing sticking out",
+              phone == {"desktop": 330, "android": 360, "scroll": 360}, phone)
     finally:
         failed = [n for n, ok in results if not ok]
         print(f"\n{len(results) - len(failed)}/{len(results)} passed")

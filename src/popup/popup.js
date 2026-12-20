@@ -10,6 +10,11 @@ let site = "";
 let settings = null;
 let rate = 1;
 
+// Firefox for Android shows the popup full screen: it may fill the width there (popup.css).
+browser.runtime.getPlatformInfo().then((info) => {
+  if (info.os === "android") document.documentElement.classList.add("android");
+}, () => {});
+
 function render() {
   $("rate").textContent = formatRate(rate) + "×";
   $("slider").value = String(Math.min(4, Math.max(0.25, rate)));

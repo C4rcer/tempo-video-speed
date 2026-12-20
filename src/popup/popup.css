@@ -12,7 +12,9 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--fg); }
 body { width: 330px; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-@media (max-width: 500px) { body { width: auto; } }
+/* Firefox for Android shows the popup full screen (popup.js sets the class there only). A computer's toolbar
+   panel takes its width from the body, so this must never depend on the panel's own width. */
+html.android body { width: auto; }
 
 header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: 14px; margin-right: auto; }
@@ -50,6 +52,7 @@ main { padding: 12px; }
 
 .site-row { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
 .switch { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+#siteName, #silenceSite { overflow-wrap: anywhere; } /* a long host name wraps instead of widening the popup */
 .switch input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 .switch + .switch { margin-top: 8px; }
 #silenceInfo { margin: 4px 0 0 24px; }

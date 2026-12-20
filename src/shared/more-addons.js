@@ -22,11 +22,11 @@ export const ADDONS = [
   { id: "pipette-color-picker@c4rcer", slug: "pipette-color-picker", name: "Pipette",
     what: "Pick any color on a page and copy it as HEX, RGB or HSL", android: false, live: true },
   { id: "excerpt-markdown-clipper@c4rcer", slug: "excerpt-markdown-web-clipper", name: "Excerpt",
-    what: "Clip an article or a selection to clean Markdown", android: false, live: true },
+    what: "Clip an article or a selection to clean Markdown", android: true, live: true },
   { id: "heron-website-change-monitor@c4rcer", slug: "heron-website-change-monitor", name: "Heron",
-    what: "Get told when a web page, or one part of it, changes", android: false, live: true },
+    what: "Get told when a web page, or one part of it, changes", android: true, live: true },
   { id: "dustpan-cookie-cleaner@c4rcer", slug: "dustpan-cookie-cleaner", name: "Dustpan",
-    what: "Delete a site's cookies after you close its last tab, except the sites you keep", android: false, live: true },
+    what: "Delete a site's cookies after you close its last tab, except the sites you keep", android: true, live: true },
 ];
 
 export function amoUrl(addon) {
