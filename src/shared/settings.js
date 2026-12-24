@@ -5,25 +5,15 @@
 export const MIN_RATE = 0.07;
 export const MAX_RATE = 16;
 
-export const ACTIONS = {
-  slower: "Slower",
-  faster: "Faster",
-  reset: "Reset to 1x (press again to go back)",
-  favorite: "Jump to favourite speed (toggle)",
-  rewind: "Rewind",
-  advance: "Skip ahead",
-  toggleOverlay: "Show / hide the on-video control",
-  hold: "Hold for the hold speed (let go to return)",
-  skipSilence: "Skip silence on this site (on / off)",
-};
+// What a key can do. The names are in _locales: action_slower, action_faster, ...
+export const ACTIONS = ["slower", "faster", "reset", "favorite", "rewind", "advance", "toggleOverlay", "hold", "skipSilence"];
+export const MAX_SPEED_KEYS = 12;
 
-// How quiet counts as silence, relative to the loud parts of what is playing.
-export const SILENCE_LEVELS = {
-  low: "Only near-total silence",
-  normal: "Pauses with some room noise",
-  high: "Also noisy pauses",
-};
+// How quiet counts as silence, relative to the loud parts of what is playing (level_low, ...).
+export const SILENCE_LEVELS = ["low", "normal", "high"];
 export const SILENCE_MIN_CHOICES = [0.3, 0.5, 1, 2];
+// Above this Firefox plays no sound, and Tempo could not hear a silence end.
+export const SILENCE_MAX_RATE = 8;
 
 export const DEFAULTS = {
   enabled: true,
@@ -38,11 +28,15 @@ export const DEFAULTS = {
   controlAudio: true,
   overlay: "always", // always | flash | hidden
   overlayOpacity: 0.45,
+  wheel: false, // turning the wheel over the on-video control changes the speed
   presets: [1, 1.25, 1.5, 1.75, 2, 2.5, 3],
   // skipSilence has no key until the user gives it one: it changes how a site
   // plays from then on, which a stray key press should not do.
   keys: { slower: "s", faster: "d", reset: "r", favorite: "g", rewind: "z", advance: "x", toggleOverlay: "v", hold: "a", skipSilence: "" },
+  speedKeys: [], // keys that go straight to one speed: { key, speed }
   blockedSites: [],
+  onlyChosenSites: false, // true: Tempo works on chosenSites and nowhere else
+  chosenSites: [],
   silenceSites: [], // sites where silence is skipped
   silenceSpeed: 3, // speed through a silence
   silenceLevel: "normal", // low | normal | high
@@ -61,10 +55,6 @@ export function clampRate(r) {
   const n = Number(r);
   if (!Number.isFinite(n)) return 1;
   return Math.min(MAX_RATE, Math.max(MIN_RATE, Math.round(n * 100) / 100));
-}
-
-export function formatRate(r) {
-  return clampRate(r).toFixed(2).replace(/0$/, "").replace(/\.0$/, "");
 }
 
 /** Hostname used for per-site memory and blocking ("" when not a web page). */
@@ -110,33 +100,42 @@ export function mergeSettings(stored) {
   const s = { ...DEFAULTS, ...src };
   const own = src.keys && typeof src.keys === "object" ? src.keys : {};
   const keys = {};
+  const isKey = (k) => typeof k === "string" && k.length <= 40;
   for (const a of Object.keys(DEFAULTS.keys)) {
     const k = own[a] === undefined ? DEFAULTS.keys[a] : own[a];
-    keys[a] = typeof k === "string" && k.length <= 20 ? k : "";
+    keys[a] = isKey(k) ? k : "";
+  }
+  const speedKeys = [];
+  for (const k of Array.isArray(s.speedKeys) ? s.speedKeys.slice(0, 200) : []) {
+    const rate = Number(k && k.speed);
+    if (!k || !isKey(k.key) || !k.key || !(rate > 0) || speedKeys.some((o) => o.key === k.key)) continue;
+    speedKeys.push({ key: k.key, speed: clampRate(rate) });
   }
   // A shortcut that a newer version adds must not land on a key the user has
   // already given to something else: it stays off until they pick one.
   for (const a of Object.keys(keys)) {
-    if (own[a] === undefined && keys[a] && Object.keys(keys).some((b) => b !== a && keys[b] === keys[a])) keys[a] = "";
+    if (own[a] === undefined && keys[a] && (Object.keys(keys).some((b) => b !== a && keys[b] === keys[a]) || speedKeys.some((o) => o.key === keys[a]))) keys[a] = "";
   }
   s.keys = keys;
-  for (const k of ["enabled", "lockSpeed", "preservePitch", "controlAudio"]) s[k] = typeof s[k] === "boolean" ? s[k] : DEFAULTS[k];
+  s.speedKeys = speedKeys.filter((o) => !Object.values(keys).includes(o.key)).slice(0, MAX_SPEED_KEYS);
+  for (const k of ["enabled", "lockSpeed", "preservePitch", "controlAudio", "wheel", "onlyChosenSites"]) s[k] = typeof s[k] === "boolean" ? s[k] : DEFAULTS[k];
   s.defaultSpeed = clampRate(s.defaultSpeed);
   s.favoriteSpeed = clampRate(s.favoriteSpeed);
   s.holdSpeed = clampRate(s.holdSpeed);
-  s.silenceSpeed = clampRate(s.silenceSpeed);
+  s.silenceSpeed = Math.min(SILENCE_MAX_RATE, clampRate(s.silenceSpeed));
   s.step = numberIn(s.step, 0.01, 4, DEFAULTS.step);
   s.seekSeconds = numberIn(s.seekSeconds, 1, 600, DEFAULTS.seekSeconds, 0);
   s.overlayOpacity = numberIn(s.overlayOpacity, 0.1, 1, DEFAULTS.overlayOpacity);
   s.silenceMin = numberIn(s.silenceMin, 0.2, 10, DEFAULTS.silenceMin);
   if (!["site", "global", "off"].includes(s.remember)) s.remember = DEFAULTS.remember;
   if (!["always", "flash", "hidden"].includes(s.overlay)) s.overlay = DEFAULTS.overlay;
-  if (!Object.keys(SILENCE_LEVELS).includes(s.silenceLevel)) s.silenceLevel = DEFAULTS.silenceLevel;
+  if (!SILENCE_LEVELS.includes(s.silenceLevel)) s.silenceLevel = DEFAULTS.silenceLevel;
   const presets = Array.isArray(s.presets)
     ? Array.from(new Set(s.presets.map(Number).filter((n) => Number.isFinite(n) && n > 0).map(clampRate))).sort((a, b) => a - b).slice(0, 12)
     : [];
   s.presets = presets.length ? presets : DEFAULTS.presets.slice();
   s.blockedSites = cleanSites(s.blockedSites);
+  s.chosenSites = cleanSites(s.chosenSites);
   s.silenceSites = cleanSites(s.silenceSites);
   // Nothing but the settings this version knows.
   for (const k of Object.keys(s)) if (!(k in DEFAULTS)) delete s[k];
@@ -148,19 +147,34 @@ export async function getSettings() {
   return mergeSettings(settings);
 }
 
-export async function saveSettings(patch) {
+/** For the background script only, which writes the settings: one change after the other. */
+export async function writeSettings(patch) {
   const next = mergeSettings({ ...(await getSettings()), ...patch });
   await browser.storage.local.set({ settings: next });
   return next;
 }
 
-export function formatDuration(seconds) {
-  const s = Math.max(0, Math.round(seconds));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (h) return `${h}h ${m}m`;
-  if (m) return `${m}m`;
-  return `${s}s`;
+/**
+ * For the popup and the settings page: the background script writes it down.
+ * So two pages open at the same time never undo each other's change, and a
+ * popup that closes at once loses nothing.
+ */
+export async function saveSettings(patch) {
+  const next = await browser.runtime.sendMessage({ type: "tempo:save", patch });
+  if (!next) throw new Error("The settings were not saved");
+  return next;
+}
+
+/** Is Tempo switched off for this site? (Not whether it is switched off as a whole: that is `enabled`.) */
+export function isSiteOff(settings, site) {
+  return settings.onlyChosenSites ? !settings.chosenSites.includes(site) : settings.blockedSites.includes(site);
+}
+
+/** The settings to save so that Tempo works on this site, or does not. */
+export function siteSwitch(settings, site, on) {
+  const name = settings.onlyChosenSites ? "chosenSites" : "blockedSites";
+  const rest = settings[name].filter((s) => s !== site);
+  return { [name]: on === settings.onlyChosenSites ? [...rest, site] : rest };
 }
 
 // ------------------------------------------------------------ backup
@@ -238,7 +252,8 @@ export function readBackup(text) {
     counts: {
       sites: Object.keys(data.sites).length,
       positions: Object.keys(data.positions).length,
-      blocked: data.settings.blockedSites.length,
+      off: data.settings.blockedSites.length,
+      chosen: data.settings.chosenSites.length,
       silence: data.settings.silenceSites.length,
     },
     from: typeof raw.version === "string" ? raw.version.slice(0, 20) : "",

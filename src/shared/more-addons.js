@@ -6,27 +6,32 @@
 // "not found" to visitors, so it stays hidden until a later version flips it
 // on. The author page link shows newly approved add-ons in the meantime.
 // `android` false hides desktop-only add-ons on Firefox for Android.
+// `what` is the English text; an add-on with _locales shows its message shared_what_<key> instead.
 
 export const AMO_ADDON = "https://addons.mozilla.org/firefox/addon/";
 export const AUTHOR_URL = "https://addons.mozilla.org/firefox/user/20013808/";
 
 export const ADDONS = [
   { id: "tempo-video-speed@c4rcer", slug: "tempo-video-speed-controller", name: "Tempo",
-    what: "Speed up or slow down any video, with shortcuts and per-site memory", android: true, live: true },
+    key: "tempo", what: "Speed up or slow down any video, with shortcuts and per-site memory", android: true, live: true },
   { id: "forte-volume-booster@c4rcer", slug: "forte-volume-booster-equalizer", name: "Forte",
-    what: "Make any site louder, up to 600%, with a 10-band equalizer", android: true, live: true },
+    key: "forte", what: "Make any site louder, up to 600%, with a 10-band equalizer", android: true, live: true },
   { id: "youtube-blocker@c4rcer", slug: "youtube-twitch-enhancer", name: "YouTube/Twitch Enhancer",
-    what: "Block channels, remove Shorts, chat overlay and more for YouTube and Twitch", android: true, live: true },
+    key: "enhancer", what: "Block channels, remove Shorts, chat overlay and more for YouTube and Twitch", android: true, live: true },
   { id: "prune-bookmark-cleaner@c4rcer", slug: "prune-bookmark-cleaner", name: "Prune",
-    what: "Find dead links and duplicate bookmarks, and clean up with undo", android: false, live: true },
+    key: "prune", what: "Find dead links and duplicate bookmarks, and clean up with undo", android: false, live: true },
   { id: "pipette-color-picker@c4rcer", slug: "pipette-color-picker", name: "Pipette",
-    what: "Pick any color on a page and copy it as HEX, RGB or HSL", android: false, live: true },
+    key: "pipette", what: "Pick any color on a page and copy it as HEX, RGB or HSL", android: false, live: true },
   { id: "excerpt-markdown-clipper@c4rcer", slug: "excerpt-markdown-web-clipper", name: "Excerpt",
-    what: "Clip an article or a selection to clean Markdown", android: true, live: true },
+    key: "excerpt", what: "Clip an article or a selection to clean Markdown", android: true, live: true },
   { id: "heron-website-change-monitor@c4rcer", slug: "heron-website-change-monitor", name: "Heron",
-    what: "Get told when a web page, or one part of it, changes", android: true, live: true },
+    key: "heron", what: "Get told when a web page, or one part of it, changes", android: true, live: true },
   { id: "dustpan-cookie-cleaner@c4rcer", slug: "dustpan-cookie-cleaner", name: "Dustpan",
-    what: "Delete a site's cookies after you close its last tab, except the sites you keep", android: true, live: true },
+    key: "dustpan", what: "Delete a site's cookies after you close its last tab, except the sites you keep", android: true, live: true },
+  { id: "talent-ledger@spikespegal", slug: "talent-ledger", name: "TalentLedger",
+    key: "talentledger", what: "Track candidates, notes and follow-ups for recruiting, privately, beside LinkedIn", android: false, live: true },
+  { id: "quire-epub-reader@c4rcer", slug: "quire-epub-reader", name: "Quire",
+    key: "quire", what: "Read EPUB books in Firefox, offline, with your library and your place kept", android: true, live: false },
 ];
 
 export function amoUrl(addon) {
@@ -80,7 +85,7 @@ export async function renderMoreAddons(container, root = document) {
     name.textContent = addon.name;
     const what = document.createElement("span");
     what.className = "more-what";
-    what.textContent = addon.what;
+    what.textContent = browser.i18n.getMessage("shared_what_" + addon.key) || addon.what;
     a.append(name, what);
     li.append(a);
     return li;

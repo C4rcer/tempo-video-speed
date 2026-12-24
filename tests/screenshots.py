@@ -39,6 +39,7 @@ await browser.storage.local.set({
   sites: {"youtube.com": 1.75, "coursera.org": 2, "twitch.tv": 1.25, "udemy.com": 1.5, "lectures.example.com": 1.75},
   stats: {watched: 61200, saved: 19260, since: new Date(Date.now() - 41 * 864e5).toISOString()},
   supportNudge: {seen: [1, 10], optOut: false},
+  settings: {speedKeys: [{key: "2", speed: 2}, {key: "3", speed: 3}]},
 });
 return true;
 """

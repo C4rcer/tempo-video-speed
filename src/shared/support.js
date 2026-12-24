@@ -14,10 +14,13 @@ import { ADDONS, amoUrl } from "./more-addons.js";
 export const KOFI_URL = "https://ko-fi.com/carcer7378";
 
 const NUDGE_KEY = "supportNudge";
-const FREE = "It's free, with no ads and no tracking.";
+
+// The reader's language where the add-on has _locales, and else the English given here.
+const say = (key, english, sub = "") => browser.i18n.getMessage(key, sub) || english.replace("$1", sub);
+const FREE = () => say("shared_free", "It's free, with no ads and no tracking.");
 const ASKS = {
-  rate: "If it's useful to you, a rating on Firefox Add-ons helps other people find it.",
-  tip: "If that's worth a coffee, tips keep it maintained.",
+  rate: () => say("shared_askRate", "If it's useful to you, a rating on Firefox Add-ons helps other people find it."),
+  tip: () => say("shared_askTip", "If that's worth a coffee, tips keep it maintained."),
 };
 
 // Firefox for Android loads a target=_blank link from an add-on's popup inside the popup
@@ -96,24 +99,25 @@ export async function maybeShowMilestone(container, value, milestones, fact) {
   container.className = "support-card";
 
   const msg = document.createElement("p");
-  msg.textContent = `${fact(milestone)} ${FREE} ${ASKS[ask]}`;
+  // Japanese and Chinese put no space between sentences.
+  msg.textContent = [fact(milestone), FREE(), ASKS[ask]()].reduce((a, b) => a + (/[\u3002\uff01]$/.test(a) ? "" : " ") + b);
   const row = document.createElement("div");
   row.className = "support-card-row";
 
   let action;
   if (ask === "rate") {
-    action = pill("support-pill rate", "star", "★", `Rate ${self.name}`);
+    action = pill("support-pill rate", "star", "★", say("shared_rate", "Rate $1", self.name));
     action.setAttribute("data-rate-ask", "");
     action.href = amoUrl(self);
     action.target = "_blank";
     action.rel = "noopener";
     action.addEventListener("click", openAsTab);
   } else {
-    action = pill("support-pill", "heart", "♥", "Buy me a coffee");
+    action = pill("support-pill", "heart", "♥", say("shared_coffee", "Buy me a coffee"));
     action.setAttribute("data-support", "");
   }
-  const later = linkButton("Not now");
-  const never = linkButton("Don't ask again");
+  const later = linkButton(say("shared_notNow", "Not now"));
+  const never = linkButton(say("shared_never", "Don't ask again"));
 
   row.append(action, later, never);
   container.append(msg, row);

@@ -43,7 +43,8 @@ main { padding: 12px; }
   color: var(--fg); font: inherit; font-weight: 600; cursor: pointer; font-variant-numeric: tabular-nums;
 }
 .presets button:hover { border-color: var(--accent); }
-.presets button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.presets button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+@media (forced-colors: active) { .presets button[aria-pressed="true"] { outline: 2px solid Highlight; } }
 
 .primary {
   padding: 7px 12px; border-radius: 8px; border: 0; background: var(--accent); color: var(--accent-fg);
@@ -52,7 +53,7 @@ main { padding: 12px; }
 
 .site-row { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
 .switch { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-#siteName, #silenceSite { overflow-wrap: anywhere; } /* a long host name wraps instead of widening the popup */
+.switch span { min-width: 0; overflow-wrap: anywhere; } /* a long host name wraps instead of widening the popup */
 .switch input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 .switch + .switch { margin-top: 8px; }
 #silenceInfo { margin: 4px 0 0 24px; }
@@ -61,5 +62,5 @@ main { padding: 12px; }
 footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; padding: 8px 12px 10px; border-top: 1px solid var(--border); }
 .muted { color: var(--muted); }
 .small { font-size: 11.5px; margin: 8px 0 0; }
-footer .small { margin: 0; white-space: nowrap; }
+footer .small { margin: 0; }
 section.disabled { opacity: 0.45; pointer-events: none; }

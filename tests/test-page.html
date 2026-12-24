@@ -74,8 +74,8 @@
       });
     }
 
-    // An endless canvas stream: duration Infinity, like an HLS/MSE live stream.
-    function liveStream(label) {
+    // An endless canvas stream, as a camera or a call gives.
+    function cameraStream(label) {
       const c = document.createElement("canvas");
       c.width = 640; c.height = 360;
       const g = c.getContext("2d");
@@ -98,10 +98,23 @@
         mp.id = "movie_player";
         mp.getVideoData = () => ({ isLive: true });
         window.ready = makeVideo("YouTube-style live", 120).then((u) => { main.src = u; return u; });
+      } else if (params.get("live") === "camera") {
+        main.srcObject = cameraStream("CAMERA");
+        window.ready = main.play();
       } else {
-        window.liveStream = liveStream("LIVE");
-        main.srcObject = window.liveStream;
-        window.ready = makeVideo("Next video", 265).then((u) => { window.vodUrl = u; return u; });
+        // Media Source with no end, as an HLS player makes one for a live stream: duration Infinity.
+        window.ready = Promise.all([makeVideo("LIVE", 330), makeVideo("Next video", 265)]).then(async ([live, vod]) => {
+          const bytes = await (await fetch(live)).arrayBuffer();
+          window.vodUrl = vod;
+          window.goLive = () => {
+            const ms = new MediaSource();
+            ms.addEventListener("sourceopen", () => ms.addSourceBuffer('video/webm; codecs="vp8, opus"').appendBuffer(bytes), { once: true });
+            main.src = URL.createObjectURL(ms);
+          };
+          window.goLive();
+          await new Promise((resolve) => main.addEventListener("loadeddata", resolve, { once: true }));
+          return live;
+        });
       }
     } else if (isFrame) {
       document.body.innerHTML = '<video id="main" controls style="width:100%;height:100vh;display:block;background:#000"></video>';

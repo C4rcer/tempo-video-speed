@@ -310,8 +310,13 @@ def main():
 
         # ---- user picks a speed in the site's own menu after playback -> adopted
         time.sleep(3.0)
-        js("document.getElementById('main').playbackRate = 1.25")
+        js("""const b = document.createElement('button'); b.id = 'siteMenu'; b.textContent = '1.25x';
+              b.style.cssText = 'position: fixed; right: 0; bottom: 0; z-index: 9';
+              b.addEventListener('click', () => { document.getElementById('main').playbackRate = 1.25; });
+              document.body.append(b);""")
+        driver.find_element(By.ID, "siteMenu").click()
         time.sleep(0.8)
+        js("document.getElementById('siteMenu').remove()")
         check("site-menu speed adopted", abs(main_rate() - 1.25) < 0.001, main_rate())
         check("adopted speed broadcast to iframe", wait(lambda: abs(frame_rate() - 1.25) < 0.001), frame_rate())
 
@@ -358,13 +363,13 @@ def main():
         check("popup preset 2x applied to page", wait(lambda: abs(main_rate() - 2) < 0.001), main_rate())
         check("popup preset reaches iframe", wait(lambda: abs(frame_rate() - 2) < 0.001), frame_rate())
 
-        # ---- site toggle off -> speed back to 1x and control removed
+        # ---- site toggle off -> the speed the site itself has (1.25x, picked in its own menu), and control removed
         driver.switch_to.window(driver.window_handles[-1])
         driver.get(f"{EXT}/popup/popup.html?tab={tab_id}")
-        wait(lambda: driver.find_element(By.ID, "siteName").text == "127.0.0.1")
+        wait(lambda: driver.find_element(By.CSS_SELECTOR, "#siteLabel strong").text == "127.0.0.1")
         driver.find_element(By.ID, "siteEnabled").click()
         driver.switch_to.window(page_handle)
-        check("disabling site restores 1x", wait(lambda: abs(main_rate() - 1) < 0.001), main_rate())
+        check("disabling site gives the video the site's own speed again", wait(lambda: abs(main_rate() - 1.25) < 0.001), main_rate())
         check("disabling site removes control",
               wait(lambda: js("return document.querySelectorAll('[data-tempo-overlay]').length") == 0))
         driver.switch_to.window(driver.window_handles[-1])
@@ -393,11 +398,14 @@ def main():
         check("holding A plays at the hold speed (3x)", near(main_rate, 3), main_rate())
         check("the shadow-DOM player and the embedded player follow",
               near(shadow_rate, 3) and near(frame_rate, 3), (shadow_rate(), frame_rate()))
-        swallowed = js("""
-          const e = new KeyboardEvent('keydown', {key: 'a', repeat: true, bubbles: true, cancelable: true});
-          return !document.getElementById('title').dispatchEvent(e);""")
+        js("""window.sawFirst = []; window.sawPage = [];
+              window.addEventListener('keydown', (e) => window.sawFirst.push([e.key, e.repeat, e.defaultPrevented]), true);
+              document.addEventListener('keydown', (e) => window.sawPage.push(e.key));""")
+        hold(True)  # down again while it is down: what a held key sends
+        time.sleep(0.3)
+        saw = js("return [window.sawFirst, window.sawPage]")
         check("the key's auto-repeat while it is down is kept from the page and changes nothing",
-              swallowed is True and abs(main_rate() - 3) < 0.001, (swallowed, main_rate()))
+              saw == [[["a", True, True]], []] and abs(main_rate() - 3) < 0.001, (saw, main_rate()))
         js("document.getElementById('main').playbackRate = 1.25")  # the site's own menu, mid-hold
         time.sleep(0.6)
         hold(False)
@@ -500,7 +508,7 @@ def main():
         check_milestone_card(ext_call)
         rows = js("return [...document.querySelectorAll('.key-row')].map((r) => [r.querySelector('span').textContent, r.querySelector('button').textContent]);")
         check("settings list the hold key with the other shortcuts",
-              len(rows) == 9 and rows[7] == ["Hold for the hold speed (let go to return)", "A"], rows)
+              len(rows) == 9 and rows[7] == ["Hold speed (as long as the key is down)", "A"], rows)
         merged = ext_call("""
           const m = await import('/shared/settings.js');
           return {
@@ -631,13 +639,23 @@ def main():
         check("popup shows the live stream's real speed", driver.find_element(By.ID, "rate").text == "1×",
               driver.find_element(By.ID, "rate").text)
         driver.switch_to.window(page_handle)
-        js("const v = document.getElementById('main'); v.srcObject = null; v.src = window.vodUrl; v.play();")
+        js("const v = document.getElementById('main'); v.src = window.vodUrl; v.play();")
         check("next regular video gets the remembered speed",
               wait(lambda: abs(main_rate() - remembered) < 0.001), f"{main_rate()} vs {remembered}")
-        js("const v = document.getElementById('main'); v.removeAttribute('src'); v.srcObject = window.liveStream; v.play();")
+        js("window.goLive(); document.getElementById('main').play();")
         check("switching back to live returns to 1x", wait(lambda: abs(main_rate() - 1) < 0.001), main_rate())
-        # (Firefox ignores playbackRate on MediaStream sources, so the user
-        # override is checked on the YouTube-style live video, a real file.)
+        focus_page()
+        keys("f")
+        check("a speed picked for the live stream is used", near(main_rate, 1.1), main_rate())
+        # A camera, a call or a shared screen is another matter: Firefox plays it at 1x whatever is set.
+        load(BASE + "?live=camera")
+        time.sleep(1.5)
+        driver.switch_to.window(driver.window_handles[-1])
+        driver.get(f"{EXT}/popup/popup.html?tab={tab_id}")
+        info = wait(lambda: driver.find_element(By.ID, "mediaInfo").text)
+        check("popup says that a camera picture or a call always plays at 1x",
+              "camera" in (info or "") and driver.find_element(By.ID, "rate").text == "1×", info)
+        driver.switch_to.window(page_handle)
         load(BASE + "?live=yt")
         time.sleep(1.5)
         check("YouTube-style live (player reports isLive) stays at 1x", abs(main_rate() - 1) < 0.001, main_rate())
@@ -866,12 +884,15 @@ def main():
         after_fs = wait(lambda: (lambda p: p if p.get("fs") is None and p.get("parent") == "mainPlayer" else None)(cover()), 5) or cover()
         check("after fullscreen it moves up above the layer again", after_fs.get("parent") == "mainPlayer" and after_fs.get("onTop") is True, after_fs)
 
-        # A layer laid over the video after the control was placed: the first press goes to the layer and moves the
-        # control up, so the next one reaches it.
+        # A layer laid over the video after the control was placed. While the video plays Tempo notices by itself
+        # (see e2e_pages.py); on a paused one the first press goes to the layer and moves the control up, so the
+        # next one reaches it.
         load(BASE + "?covered=late")
         mouse_at(5, 5)
         c = wait(lambda: (lambda p: p if p.get("parent") == "videoBox" else None)(cover()), 5) or cover()
         check("with nothing over the video the control stays next to it", c.get("parent") == "videoBox" and c.get("onTop") is True, c)
+        js("document.getElementById('main').pause()")
+        time.sleep(0.6)
         js("window.addLayer()")
         mouse_at(*c.get("rate", (1, 1)), click=True)
         first = cover()
@@ -914,7 +935,8 @@ def main():
         driver.find_element(By.ID, "importFile").send_keys(str(saved[0]))
         said = wait(lambda: driver.find_element(By.ID, "importBox").is_displayed() and driver.find_element(By.ID, "importText").text, 4) or ""
         check("a backup is shown first: what it holds, and that it replaces what is set now",
-              saved[0].name in said and "speeds for 1 site" in said and "replaces what is set now" in said
+              saved[0].name in said and "for 1 site" in driver.find_element(By.ID, "importList").text
+              and "replaces what is set now" in driver.find_element(By.ID, "importBox").text
               and ext_call("return (await browser.storage.local.get('settings')).settings.step;") == 0.5, said)
         driver.find_element(By.ID, "importNo").click()
         check("Cancel changes nothing", ext_call("return (await browser.storage.local.get('settings')).settings.keys.faster;") == "k"
@@ -1011,7 +1033,7 @@ def main():
 
         driver.switch_to.window(driver.window_handles[-1])
         driver.get(f"{EXT}/popup/popup.html?tab={tab_id}")
-        wait(lambda: driver.find_element(By.ID, "silenceSite").text == "127.0.0.1")
+        wait(lambda: driver.find_element(By.CSS_SELECTOR, "#silenceLabel strong").text == "127.0.0.1")
         check("the popup has a 'Skip silence on this site' switch, off to begin with",
               not driver.find_element(By.ID, "silenceOn").is_selected() and not driver.find_element(By.ID, "silenceInfo").is_displayed())
         driver.find_element(By.ID, "silenceOn").click()
@@ -1077,7 +1099,7 @@ def main():
               bool(s) and all(abs(x[2] - 3) < 0.001 for x in s), sorted(set(x[2] for x in s)))
         driver.switch_to.window(driver.window_handles[-1])
         driver.get(f"{EXT}/popup/popup.html?tab={tab_id}")
-        check("and the popup says why", wait(lambda: "Nothing to skip at this speed" in driver.find_element(By.ID, "silenceInfo").text, 4),
+        check("and the popup says why", wait(lambda: "Skipping gains nothing at this speed" in driver.find_element(By.ID, "silenceInfo").text, 4),
               driver.find_element(By.ID, "silenceInfo").text)
         driver.switch_to.window(page_handle)
         set_rate(1.5)
@@ -1093,7 +1115,7 @@ def main():
         wait(lambda: len(driver.find_elements(By.CSS_SELECTOR, ".key-btn")) == 9)
         rows = js("return [...document.querySelectorAll('.key-row')].map((r) => [r.querySelector('span').textContent, r.querySelector('button').textContent]);")
         check("settings list a skip-silence shortcut that has no key until one is chosen",
-              rows[-1] == ["Skip silence on this site (on / off)", "off"], rows[-1])
+              rows[-1] == ["Skip silence on this site (on / off)", "none"], rows[-1])
         card = driver.find_element(By.ID, "silenceCard").text
         check("settings explain skip silence, its limits, and list the sites where it is on",
               "plays faster through the pauses" in card and "about a tenth of a second" in card and "copy-protected" in card
@@ -1201,7 +1223,7 @@ def main():
 
         # The site the real popup names, read once its line about the page's videos (its last step) is in.
         popup_site = lambda: in_page(  # noqa: E731
-            "const d = content.document; return d.getElementById('mediaInfo').textContent ? d.getElementById('siteName').textContent : null;",
+            "const d = content.document; return d.getElementById('mediaInfo').textContent ? d.querySelector('#siteLabel strong').textContent : null;",
             popup=True)
         for pinned, place, spot in ((False, "the Extensions panel", "unified-extensions-panel"), (True, "the toolbar", "nav-bar")):
             where = open_real_popup(pinned)

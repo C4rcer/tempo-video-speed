@@ -1,7 +1,6 @@
 import { wireSupportLinks, maybeShowMilestone } from "../shared/support.js";
-import {
-  RESTRICTED_HOSTS, clampRate, formatDuration, formatRate, getSettings, saveSettings, siteKey,
-} from "../shared/settings.js";
+import { around, formatDuration, formatNumber, localize, plural, t } from "../shared/i18n.js";
+import { RESTRICTED_HOSTS, SILENCE_MAX_RATE, clampRate, getSettings, isSiteOff, saveSettings, siteKey, siteSwitch } from "../shared/settings.js";
 
 const $ = (id) => document.getElementById(id);
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
@@ -9,6 +8,15 @@ let tab = null;
 let site = "";
 let settings = null;
 let rate = 1;
+let picked = false; // a speed was picked in this popup: an answer from the page that comes later is older
+let against = false; // the page wants a speed of its own
+
+const showRate = (r) => formatNumber(clampRate(r)) + "×";
+
+/** Only what has changed is written: a screen reader reads a line out again each time it is written. */
+function say(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
 
 // Firefox for Android shows the popup full screen: it may fill the width there (popup.css).
 browser.runtime.getPlatformInfo().then((info) => {
@@ -16,45 +24,57 @@ browser.runtime.getPlatformInfo().then((info) => {
 }, () => {});
 
 function render() {
-  $("rate").textContent = formatRate(rate) + "×";
+  say($("rate"), showRate(rate));
   $("slider").value = String(Math.min(4, Math.max(0.25, rate)));
-  for (const b of $("presets").children) b.classList.toggle("on", Math.abs(Number(b.dataset.rate) - rate) < 0.001);
+  $("muteInfo").hidden = rate <= SILENCE_MAX_RATE;
+  for (const b of $("presets").children) b.setAttribute("aria-pressed", String(Math.abs(Number(b.dataset.rate) - rate) < 0.001));
 }
 
 async function setRate(r) {
+  picked = true;
   rate = clampRate(r);
   render();
   if (!tab) return;
-  await browser.runtime.sendMessage({ type: "tempo:setRate", tabId: tab.id, url: tab.url, rate }).catch(() => {});
+  await browser.runtime.sendMessage({ type: "tempo:setRate", tabId: tab.id, rate, against }).catch(() => {});
 }
 
 function renderPresets() {
-  const box = $("presets");
-  box.replaceChildren();
-  for (const p of settings.presets) {
+  $("presets").replaceChildren(...settings.presets.map((p) => {
     const b = document.createElement("button");
     b.type = "button";
     b.dataset.rate = String(p);
-    b.textContent = formatRate(p) + "×";
+    b.textContent = showRate(p);
     b.addEventListener("click", () => setRate(p));
-    box.append(b);
-  }
+    return b;
+  }));
 }
 
 function notice(text, button) {
-  const n = $("notice");
-  n.replaceChildren();
   const p = document.createElement("div");
   p.textContent = text;
-  n.append(p);
-  if (button) n.append(button);
-  n.hidden = false;
+  $("notice").replaceChildren(p, ...(button ? [button] : []));
+  $("notice").hidden = false;
 }
 
+function primaryButton(text, onClick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "primary";
+  b.textContent = text;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+// Tempo off, for this site or everywhere: nothing here does anything, by mouse or by keyboard.
 function setControlsEnabled(on) {
   $("controls").classList.toggle("disabled", !on);
+  $("controls").inert = !on;
+  $("silenceOn").disabled = !on;
 }
 
+const mediaInfo = (text) => say($("mediaInfo"), text);
+
+/** What the frame with the main player says about it, or null when Tempo is not in this page. */
 async function query() {
   try {
     return (await browser.tabs.sendMessage(tab.id, { type: "tempo:query" })) || null;
@@ -63,9 +83,10 @@ async function query() {
   }
 }
 
+// A page that was open before Tempo was allowed on it.
 async function inject() {
   try {
-    await browser.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["content/tempo.js"] });
+    await browser.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["shared/keys.js", "content/tempo.js"] });
     await new Promise((r) => setTimeout(r, 250));
     return await query();
   } catch {
@@ -73,45 +94,32 @@ async function inject() {
   }
 }
 
-async function storedRate() {
-  if (settings.remember === "site") {
-    const { sites = {} } = await browser.storage.local.get("sites");
-    if (sites[site] != null) return sites[site];
-  } else if (settings.remember === "global") {
-    const { lastSpeed } = await browser.storage.local.get("lastSpeed");
-    if (lastSpeed != null) return lastSpeed;
-  }
-  return settings.defaultSpeed;
-}
-
 async function renderStats() {
   const { stats } = await browser.storage.local.get("stats");
   const saved = stats ? stats.saved : 0;
-  $("saved").textContent = saved >= 60
-    ? `Time saved: ${formatDuration(saved)}`
-    : "Time saved shows here as you watch";
-  await maybeShowMilestone($("supportCard"), saved / 3600, [1, 10, 50, 200], (h) =>
-    `Tempo has saved you ${h} hour${h === 1 ? "" : "s"} of watching so far.`);
+  $("saved").textContent = saved >= 60 ? t("saved", formatDuration(saved)) : t("savedNone");
+  await maybeShowMilestone($("supportCard"), saved / 3600, [1, 10, 50, 200], (h) => plural("milestone", h));
 }
 
 function renderKeysHint() {
   if (IS_ANDROID) return;
   const k = settings.keys;
-  const up = (x) => (x || "").toUpperCase();
-  const hold = k.hold ? `, hold ${up(k.hold)} ${formatRate(settings.holdSpeed)}×` : "";
-  $("keysHint").textContent = `${up(k.slower)} / ${up(k.faster)} speed, ${up(k.reset)} reset${hold}`;
+  const name = (key) => TempoKeys.label(key, { space: t("keySpace"), ctrl: t("keyCtrl"), shift: t("keyShift") });
+  const speed = [k.slower, k.faster].filter(Boolean).map(name).join(" / ");
+  $("keysHint").textContent = [
+    speed && t("hintSpeed", speed),
+    k.reset && t("hintReset", name(k.reset)),
+    k.hold && t("hintHold", name(k.hold), showRate(settings.holdSpeed)),
+  ].filter(Boolean).join(t("comma"));
 }
 
 async function onSiteToggle(e) {
   const on = e.target.checked;
-  const blocked = new Set(settings.blockedSites);
-  if (on) blocked.delete(site);
-  else blocked.add(site);
-  settings = await saveSettings({ blockedSites: Array.from(blocked) });
+  settings = await saveSettings(siteSwitch(settings, site, on));
   setControlsEnabled(on && settings.enabled);
-  $("mediaInfo").textContent = on ? "" : "Tempo is off here. Videos play at the site's own speed.";
-  $("silenceOn").disabled = !on || !settings.enabled;
+  mediaInfo(on ? "" : t("infoOff"));
   showSilence(null);
+  if (on) askPage(400); // the page starts over
 }
 
 // What skip silence is doing on this page, in one line under its switch.
@@ -121,44 +129,58 @@ function showSilence(sil) {
   const on = $("silenceOn").checked && !$("silenceOn").disabled;
   info.hidden = !on;
   if (!on) return;
-  const speed = formatRate(settings.silenceSpeed) + "×";
+  const speed = showRate(settings.silenceSpeed);
+  const pause = formatNumber(settings.silenceMin);
   const status = sil && sil.on ? sil.status : "";
-  const lines = {
-    listening: `Listening. Pauses longer than ${settings.silenceMin} s play at ${speed}.`,
-    starting: "Listening starts with the first sound.",
-    blocked: "Tempo can't listen to this player: its sound comes from another site that doesn't share it.",
-    protected: "Tempo can't listen to this player: it is copy-protected.",
-    live: "Not used on live streams.",
-    short: "Not used on clips shorter than 30 seconds.",
-  };
-  let text = lines[status] || `Starts when something plays with sound. Pauses longer than ${settings.silenceMin} s then play at ${speed}.`;
-  if (status === "listening" && rate * 1.2 > settings.silenceSpeed) {
-    text = `Nothing to skip at this speed: silences play at ${speed}, which is no faster. Raise it in the settings.`;
+  if (status === "listening") {
+    say(info, rate * 1.2 > settings.silenceSpeed ? t("silenceNoGain", speed) : t("silenceListening", pause, speed));
+    return;
   }
-  info.textContent = text;
+  const lines = { starting: "silenceStarting", blocked: "silenceBlocked", protected: "silenceProtected", live: "silenceLive", short: "silenceShort" };
+  say(info, lines[status] ? t(lines[status]) : t("silenceWaiting", pause, speed));
 }
 
 async function onSilenceToggle(e) {
-  const on = e.target.checked;
   const list = settings.silenceSites.filter((s) => s !== site);
-  if (on) list.push(site);
+  if (e.target.checked) list.push(site);
   settings = await saveSettings({ silenceSites: list });
   showSilence(null);
-  // The page starts listening when something plays: ask it how that went.
+  askPage(700); // the page starts listening when something plays: ask it how that went
+}
+
+function askPage(after) {
   setTimeout(async () => {
-    const st = tab ? await query() : null;
-    if (st) showSilence(st.silence);
-  }, 700);
+    const st = tab && await query();
+    if (st) showPage(st);
+  }, after);
+}
+
+function showPage(st) {
+  if (!picked) rate = st.rate;
+  against = st.against;
+  let text = "";
+  if (settings.enabled) {
+    if (isSiteOff(settings, site)) text = t("infoOff");
+    else if (st.live) text = t("infoLive");
+    else if (st.camera) text = t("infoCamera");
+    else if (st.hasMedia && !st.chosen && st.rate !== 1) text = t("infoOwn");
+    else if (st.hasMedia) text = plural("infoPlayers", st.count);
+    else text = t("infoNone");
+  }
+  mediaInfo(text);
+  render();
+  showSilence(st.silence);
 }
 
 async function init() {
+  localize();
   wireSupportLinks();
   $("btnOptions").addEventListener("click", () => {
     browser.runtime.openOptionsPage();
     window.close();
   });
-  $("btnSlower").addEventListener("click", () => setRate(rate - (Number(settings.step) || 0.1)));
-  $("btnFaster").addEventListener("click", () => setRate(rate + (Number(settings.step) || 0.1)));
+  $("btnSlower").addEventListener("click", () => setRate(rate - settings.step));
+  $("btnFaster").addEventListener("click", () => setRate(rate + settings.step));
   $("slider").addEventListener("input", (e) => setRate(e.target.value));
   $("siteEnabled").addEventListener("change", onSiteToggle);
   $("silenceOn").addEventListener("change", onSilenceToggle);
@@ -176,70 +198,54 @@ async function init() {
   let host = "";
   try { host = new URL(tab.url).hostname; } catch { /* about: pages */ }
 
-  if (!site || RESTRICTED_HOSTS.has(host)) {
-    notice("Firefox doesn't let add-ons run on this page. Open a page with a video to use Tempo.");
+  const closed = !site || RESTRICTED_HOSTS.has(host);
+  // "Enabled on youtube.com", with the name in bold wherever it stands in the sentence.
+  for (const [id, onSite, onFiles, onThisSite] of [["siteLabel", "onSite", "onFiles", "onThisSite"], ["silenceLabel", "silenceOnSite", "silenceOnFiles", "silenceOnThisSite"]]) {
+    const name = document.createElement("strong");
+    name.textContent = site;
+    $(id).replaceChildren(...(closed ? [t(onThisSite)] : site === "file" ? [t(onFiles)] : around(onSite, name)));
+  }
+
+  if (closed) {
+    notice(t("noticeRestricted"));
     setControlsEnabled(false);
     $("siteEnabled").disabled = true;
-    $("silenceOn").disabled = true;
     tab = null;
     render();
     return;
   }
 
-  $("siteName").textContent = site === "file" ? "local files" : site;
-  $("silenceSite").textContent = site === "file" ? "local files" : site;
-  const siteOn = !settings.blockedSites.includes(site);
+  const siteOn = !isSiteOff(settings, site);
   $("siteEnabled").checked = siteOn;
   $("silenceOn").checked = settings.silenceSites.includes(site);
-  $("silenceOn").disabled = !siteOn || !settings.enabled;
-
+  setControlsEnabled(siteOn && settings.enabled);
   if (!settings.enabled) {
-    const b = document.createElement("button");
-    b.className = "primary";
-    b.textContent = "Turn Tempo back on";
-    b.addEventListener("click", async () => {
-      settings = await saveSettings({ enabled: true });
-      $("notice").hidden = true;
-      setControlsEnabled(!settings.blockedSites.includes(site));
-      $("silenceOn").disabled = settings.blockedSites.includes(site);
-      showSilence(null);
-    });
-    notice("Tempo is paused on every site.", b);
-    setControlsEnabled(false);
-  } else {
-    setControlsEnabled(siteOn);
-  }
+    notice(t("noticePaused"), primaryButton(t("turnOn"), async () => {
+      await saveSettings({ enabled: true });
+      window.location.reload();
+    }));
+  } else if (!siteOn) mediaInfo(t("infoOff"));
 
-  const granted = await browser.permissions.contains({ origins: ["<all_urls>"] });
-  if (!granted) {
-    const b = document.createElement("button");
-    b.className = "primary";
-    b.textContent = "Allow access to websites";
-    b.addEventListener("click", async () => {
-      // permissions.request must run straight from the click.
-      const ok = await browser.permissions.request({ origins: ["<all_urls>"] });
-      if (ok) window.location.reload();
-    });
-    notice("Tempo needs access to websites to change video speed. Nothing is collected or sent anywhere.", b);
-  }
-
-  let st = await query();
-  if (!st && granted) st = await inject();
-  if (st) {
-    rate = st.rate;
-    $("mediaInfo").textContent = !siteOn
-      ? "Tempo is off here. Videos play at the site's own speed."
-      : st.live
-        ? "Live stream: kept at normal speed so it doesn't stall. Pick a speed to change it anyway."
-        : st.hasMedia
-          ? `Controlling ${st.count} video/audio element${st.count === 1 ? "" : "s"} on this page.`
-        : "No video playing yet. Your speed applies as soon as one starts.";
-  } else {
-    rate = clampRate(await storedRate());
-    if (granted) $("mediaInfo").textContent = "Reload this page to let Tempo control its videos.";
-  }
-  showSilence(st ? st.silence : null);
+  // The page may be busy for a while: until it answers, show the speed that is remembered for it.
+  const known = await browser.runtime.sendMessage({ type: "tempo:hello", tabId: tab.id }).catch(() => null);
+  if (known && !picked) rate = known.rate;
   render();
+  showSilence(null);
+
+  // All websites, or at least this one: Firefox lets the user allow single sites.
+  const { protocol } = new URL(tab.url);
+  const allowed = await browser.permissions.contains({ origins: ["<all_urls>"] })
+    || (site !== "file" && await browser.permissions.contains({ origins: [`${protocol}//${host}/*`] }).catch(() => false));
+  if (!allowed) {
+    notice(t("noticeAccess"), primaryButton(t("allowAccess"), async () => {
+      // permissions.request must run straight from the click.
+      if (await browser.permissions.request({ origins: ["<all_urls>"] })) window.location.reload();
+    }));
+  }
+
+  const st = await query() || (allowed ? await inject() : null);
+  if (st) showPage(st);
+  else if (allowed && settings.enabled) mediaInfo(t("infoReload"));
 }
 
 init();

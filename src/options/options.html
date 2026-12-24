@@ -3,131 +3,154 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tempo settings</title>
+  <title data-i18n="optionsTitle">Tempo settings</title>
   <link rel="stylesheet" href="../popup/popup.css">
   <link rel="stylesheet" href="../shared/support.css">
   <link rel="stylesheet" href="../shared/more-addons.css">
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
-  <div class="page">
+  <form class="page" id="page" novalidate>
     <header class="top">
-      <span class="brand"><img src="../icons/icon.svg" alt="" width="26" height="26"> Tempo settings</span>
-      <a class="support-pill" data-support><span class="heart">&#x2665;</span> Support Tempo</a>
+      <span class="brand"><img src="../icons/icon.svg" alt="" width="26" height="26"> <span data-i18n="optionsTitle">Tempo settings</span></span>
+      <a class="support-pill" data-support><span class="heart" aria-hidden="true">&#x2665;</span> <span data-i18n="supportTempo">Support Tempo</span></a>
     </header>
 
     <section class="card">
-      <h2>Speed</h2>
-      <label class="row"><span>Tempo is on</span><input id="enabled" type="checkbox"></label>
-      <label class="row"><span>Default speed for new sites</span><input id="defaultSpeed" type="number" min="0.07" max="16" step="0.05"></label>
-      <label class="row"><span>Step for slower / faster</span><input id="step" type="number" min="0.01" max="4" step="0.05"></label>
-      <label class="row"><span>Favourite speed</span><input id="favoriteSpeed" type="number" min="0.07" max="16" step="0.05"></label>
-      <label class="row"><span>Hold speed<small>Plays at this speed while the hold key is down, then returns. It is never remembered.</small></span><input id="holdSpeed" type="number" min="0.07" max="16" step="0.05"></label>
-      <label class="row"><span>Rewind / skip ahead by (seconds)</span><input id="seekSeconds" type="number" min="1" max="600" step="1"></label>
-      <label class="row"><span>Popup preset buttons</span><input id="presets" type="text" spellcheck="false"></label>
-      <label class="row"><span>Remember speed</span>
+      <h2 data-i18n="speed">Speed</h2>
+      <label class="row"><span data-i18n="enabled">Tempo is on</span><input id="enabled" type="checkbox"></label>
+      <label class="row"><span data-i18n="defaultSpeed">Default speed for new sites</span><input id="defaultSpeed" type="number" min="0" max="16" step="0.05"></label>
+      <label class="row"><span data-i18n="step">Step for slower / faster</span><input id="step" type="number" min="0" max="4" step="0.05"></label>
+      <label class="row"><span data-i18n="favoriteSpeed">Favourite speed</span><input id="favoriteSpeed" type="number" min="0" max="16" step="0.05"></label>
+      <label class="row"><span><span data-i18n="holdSpeed">Hold speed</span><small data-i18n="holdSpeedNote">Only while the hold key is down; then your speed is back. Never remembered for a site.</small></span><input id="holdSpeed" type="number" min="0" max="16" step="0.05"></label>
+      <label class="row"><span data-i18n="seekSeconds">Rewind / skip ahead by (seconds)</span><input id="seekSeconds" type="number" min="1" max="600" step="1"></label>
+      <label class="row"><span data-i18n="presets">Popup preset buttons</span><input id="presets" type="text" spellcheck="false"></label>
+      <label class="row"><span data-i18n="remember">Remember speed</span>
         <select id="remember">
-          <option value="site">Per site (youtube.com, twitch.tv, ...)</option>
-          <option value="global">Same speed everywhere</option>
-          <option value="off">Don't remember (always start at default)</option>
+          <option value="site" data-i18n="rememberSite">Per site (youtube.com, twitch.tv, ...)</option>
+          <option value="global" data-i18n="rememberGlobal">Same speed everywhere</option>
+          <option value="off" data-i18n="rememberOff">Don't remember (always start at default)</option>
         </select>
       </label>
-      <label class="row"><span>Lock speed (undo every change the site makes)<small>Off: picking a speed in a site's own player menu is respected.</small></span><input id="lockSpeed" type="checkbox"></label>
-      <label class="row"><span>Keep voices at normal pitch</span><input id="preservePitch" type="checkbox"></label>
-      <label class="row"><span>Also control audio players (podcasts, music)</span><input id="controlAudio" type="checkbox"></label>
+      <label class="row"><span><span data-i18n="lockSpeed">Lock speed (undo every change the site makes)</span><small data-i18n="lockSpeedNote">Off: picking a speed in a site's own player menu is respected.</small></span><input id="lockSpeed" type="checkbox"></label>
+      <label class="row"><span data-i18n="preservePitch">Keep voices at normal pitch</span><input id="preservePitch" type="checkbox"></label>
+      <label class="row"><span data-i18n="controlAudio">Also control audio players (podcasts, music)</span><input id="controlAudio" type="checkbox"></label>
     </section>
 
     <section class="card">
-      <h2>On-video control</h2>
-      <label class="row"><span>Show the speed on videos</span>
+      <h2 data-i18n="control">On-video control</h2>
+      <label class="row"><span data-i18n="overlay">Show the speed on videos</span>
         <select id="overlay">
-          <option value="always">Always (faint until hovered)</option>
-          <option value="flash">Only briefly when the speed changes</option>
-          <option value="hidden">Never</option>
+          <option value="always" data-i18n="overlayAlways">Always (faint until hovered)</option>
+          <option value="flash" data-i18n="overlayFlash">Only briefly when the speed changes</option>
+          <option value="hidden" data-i18n="overlayHidden">Never</option>
         </select>
       </label>
-      <label class="row"><span>Resting opacity</span><input id="overlayOpacity" type="range" min="0.1" max="1" step="0.05"></label>
-      <div class="row"><span>Where it sits<small>Drag the control on a video to move it off subtitles or the site's own buttons. Its place is remembered for that site. <span id="posCount"></span></small></span><button id="resetPositions" class="plain-btn" type="button">Back to the corner everywhere</button></div>
+      <label class="row"><span data-i18n="overlayOpacity">Resting opacity</span><input id="overlayOpacity" type="range" min="0.1" max="1" step="0.05"></label>
+      <label class="row"><span><span data-i18n="wheel">Change the speed with the mouse wheel</span><small data-i18n="wheelNote">Point at the control on a video and turn the wheel. Anywhere else the page scrolls as usual.</small></span><input id="wheel" type="checkbox"></label>
+      <div class="row"><span><span data-i18n="place">Where it sits</span><small><span data-i18n="placeNote">Drag the control on a video to move it off subtitles or the site's own buttons. Its place is remembered for that site.</span> <span id="posCount"></span></small></span><button id="resetPositions" class="plain-btn" type="button" data-i18n="placeReset">Back to the corner everywhere</button></div>
     </section>
 
     <section class="card" id="silenceCard">
-      <h2>Skip silence</h2>
-      <p class="muted">For lectures and podcasts: Tempo listens to the player and plays faster through the pauses. Switch it on per site in the popup. The first moment of sound after a pause is still played fast (about a tenth of a second), so keep the speed moderate for speech you need word for word.</p>
-      <label class="row"><span>Speed through a silence</span><input id="silenceSpeed" type="number" min="1.5" max="16" step="0.25"></label>
-      <label class="row"><span>Skip pauses longer than</span>
+      <h2 data-i18n="silence">Skip silence</h2>
+      <p class="muted" data-i18n="silenceIntro">For lectures and podcasts: Tempo listens to the player and plays faster through the pauses. Switch it on per site in the popup. The first moment of sound after a pause is still played fast (about a tenth of a second), so keep the speed moderate for speech you need word for word.</p>
+      <label class="row"><span data-i18n="silenceSpeed">Speed through a silence</span><input id="silenceSpeed" type="number" min="1.5" max="8" step="0.25"></label>
+      <label class="row"><span data-i18n="silenceMin">Skip pauses longer than</span>
         <select id="silenceMin"></select>
       </label>
-      <label class="row"><span>What counts as silence<small>Compared with the loud parts of what is playing.</small></span>
-        <select id="silenceLevel"></select>
+      <label class="row"><span><span data-i18n="silenceLevel">What counts as silence</span><small data-i18n="silenceLevelNote">Compared with the loud parts of what is playing.</small></span>
+        <select id="silenceLevel">
+          <option value="low" data-i18n="level_low">Only near-total silence</option>
+          <option value="normal" data-i18n="level_normal">Pauses with some room noise</option>
+          <option value="high" data-i18n="level_high">Also noisy pauses</option>
+        </select>
       </label>
-      <h3>Skip silence is on for</h3>
-      <textarea id="silenceSites" rows="3" spellcheck="false" placeholder="one site per line, e.g. youtube.com"></textarea>
-      <p class="muted">Tempo can only listen where Firefox lets an add-on hear the player: not to a video served from another site that doesn't share its sound, and not to copy-protected video. The popup says so when that is the case. Live streams and clips under 30 seconds are left alone.</p>
+      <h3 id="silenceSitesTitle" data-i18n="silenceSites">Skip silence is on for</h3>
+      <textarea id="silenceSites" rows="3" spellcheck="false" aria-labelledby="silenceSitesTitle"></textarea>
+      <p class="muted" data-i18n="silenceLimits">Tempo can only listen where Firefox lets an add-on hear the player: not to a video served from another site that doesn't share its sound, and not to copy-protected video. The popup says so when that is the case. Live streams and clips under 30 seconds are left alone.</p>
     </section>
 
     <section class="card">
-      <h2>Keyboard shortcuts</h2>
-      <p class="muted">Work on any page with a video, except while you're typing in a text box. Click a key to change it, Backspace to turn it off.</p>
+      <h2 data-i18n="shortcuts">Keyboard shortcuts</h2>
+      <p class="muted" data-i18n="shortcutsNote">Work on any page with a video, except while you're typing in a text box. Click a key to change it, with Ctrl, Alt or Shift if you like. Backspace turns it off.</p>
       <div id="keys"></div>
+      <h3 id="speedKeysTitle" data-i18n="speedKeys">Keys for fixed speeds</h3>
+      <div id="speedKeys" role="group" aria-labelledby="speedKeysTitle"></div>
+      <button id="addSpeedKey" class="plain-btn" type="button" data-i18n="speedKeyAdd">Add a key for a speed</button>
     </section>
 
     <section class="card">
-      <h2>Sites</h2>
-      <h3>Remembered speeds</h3>
-      <div id="sites" class="sites"></div>
-      <h3>Tempo is off on</h3>
-      <textarea id="blockedSites" rows="4" spellcheck="false" placeholder="one site per line, e.g. example.com"></textarea>
+      <h2 data-i18n="sites">Sites</h2>
+      <h3 data-i18n="sitesRemembered">Remembered speeds</h3>
+      <div id="sites" class="sites" tabindex="-1"></div>
+      <label class="row"><span data-i18n="worksOn">Tempo works on</span>
+        <select id="onlyChosenSites">
+          <option value="" data-i18n="worksOnAll">Every site, except those I list</option>
+          <option value="1" data-i18n="worksOnChosen">Only the sites I list</option>
+        </select>
+      </label>
+      <div id="blockedBox">
+        <h3 id="blockedSitesTitle" data-i18n="blockedSites">Tempo is off on</h3>
+        <textarea id="blockedSites" rows="4" spellcheck="false" aria-labelledby="blockedSitesTitle"></textarea>
+      </div>
+      <div id="chosenBox" hidden>
+        <h3 id="chosenSitesTitle" data-i18n="chosenSites">Tempo works only on</h3>
+        <textarea id="chosenSites" rows="4" spellcheck="false" aria-labelledby="chosenSitesTitle"></textarea>
+      </div>
     </section>
 
     <section class="card">
-      <h2>Time saved</h2>
+      <h2 data-i18n="timeSaved">Time saved</h2>
       <p id="stats" class="stat"></p>
-      <button id="resetStats" class="link-btn" type="button">Reset counter</button>
+      <button id="resetStats" class="link-btn" type="button" data-i18n="statsReset">Reset counter</button>
     </section>
 
     <section class="card" id="backup">
-      <h2>Backup</h2>
-      <p class="muted">One file with your settings, shortcuts, the sites where Tempo is off or skips silence, and the speed and control position remembered for each site. Nothing else is in it.</p>
+      <h2 data-i18n="backup">Backup</h2>
+      <p class="muted" data-i18n="backupNote">One file with your settings, shortcuts and lists of sites, and the speed and control position remembered for each site. The time-saved counter is not in it.</p>
       <div class="btn-row">
-        <button id="exportBtn" class="plain-btn" type="button">Export to a file</button>
-        <button id="importBtn" class="plain-btn" type="button">Import from a file</button>
+        <button id="exportBtn" class="plain-btn" type="button" data-i18n="export">Export to a file</button>
+        <button id="importBtn" class="plain-btn" type="button" data-i18n="import">Import from a file</button>
         <input id="importFile" type="file" accept=".json,application/json" hidden>
       </div>
       <details id="backupPaste">
-        <summary>Or copy and paste it as text</summary>
-        <textarea id="backupText" rows="5" spellcheck="false" aria-label="Backup as text"></textarea>
+        <summary data-i18n="backupPaste">Or copy and paste it as text</summary>
+        <textarea id="backupText" rows="5" spellcheck="false" data-i18n-aria-label="backupText" aria-label="Backup as text"></textarea>
         <div class="btn-row">
-          <button id="backupCopy" class="plain-btn" type="button">Copy</button>
-          <button id="backupImportText" class="plain-btn" type="button">Import this text</button>
+          <button id="backupCopy" class="plain-btn" type="button" data-i18n="copy">Copy</button>
+          <button id="backupImportText" class="plain-btn" type="button" data-i18n="importText">Import this text</button>
         </div>
       </details>
-      <div id="importBox" class="import-box" hidden>
+      <div id="importBox" class="import-box" role="group" aria-labelledby="importText" tabindex="-1" hidden>
         <p id="importText"></p>
+        <ul id="importList"></ul>
+        <p data-i18n="importReplaces">Importing replaces what is set now, including the speeds remembered per site. The time-saved counter stays.</p>
         <div class="btn-row">
-          <button id="importYes" class="primary" type="button">Replace my settings</button>
-          <button id="importNo" class="plain-btn" type="button">Cancel</button>
+          <button id="importYes" class="primary" type="button" data-i18n="importYes">Replace my settings</button>
+          <button id="importNo" class="plain-btn" type="button" data-i18n="cancel">Cancel</button>
         </div>
       </div>
       <p id="backupMsg" class="muted" role="status"></p>
     </section>
 
     <section class="card support">
-      <h2>Support</h2>
-      <p>Tempo is free and every feature is unlocked for everyone. There are no ads, no accounts and no tracking: your settings never leave this browser. If Tempo saves you time, a tip on Ko-fi helps keep it maintained. A rating on Firefox Add-ons also helps other people find it.</p>
+      <h2 data-i18n="shared_support">Support</h2>
+      <p data-i18n="supportText">Tempo is free and every feature is unlocked for everyone. There are no ads, no accounts and no tracking: your settings never leave this browser. If Tempo saves you time, a tip on Ko-fi helps keep it maintained. A rating on Firefox Add-ons also helps other people find it.</p>
       <div class="support-actions">
-        <a class="support-pill" data-support><span class="heart">&#x2665;</span> Buy me a coffee on Ko-fi</a>
-        <a class="rate-pill" data-rate><span class="star" aria-hidden="true">&#x2605;</span> Rate Tempo on Firefox Add-ons</a>
+        <a class="support-pill" data-support><span class="heart" aria-hidden="true">&#x2665;</span> <span data-i18n="shared_coffeeKofi">Buy me a coffee on Ko-fi</span></a>
+        <a class="rate-pill" data-rate><span class="star" aria-hidden="true">&#x2605;</span> <span data-i18n="rateTempo">Rate Tempo on Firefox Add-ons</span></a>
       </div>
     </section>
 
     <section class="card" id="moreAddons">
-      <h2>More free add-ons</h2>
-      <p class="muted">By the same developer, on the same terms: free, no ads, no tracking.</p>
+      <h2 data-i18n="shared_more">More free add-ons</h2>
+      <p class="muted" data-i18n="shared_moreNote">By the same developer, on the same terms: free, no ads, no tracking.</p>
       <ul class="more-list" data-more-list></ul>
-      <a class="more-all" data-more-all>See them all on Firefox Add-ons</a>
+      <a class="more-all" data-more-all data-i18n="shared_moreAll">See them all on Firefox Add-ons</a>
     </section>
-  </div>
-  <div id="toast" class="toast" hidden>Saved</div>
+  </form>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="../shared/keys.js"></script>
   <script type="module" src="options.js"></script>
 </body>
 </html>

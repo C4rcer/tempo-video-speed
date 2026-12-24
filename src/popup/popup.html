@@ -10,8 +10,8 @@
 <body>
   <header>
     <span class="brand"><img src="../icons/icon.svg" alt="" width="18" height="18"> Tempo</span>
-    <a class="support-pill" data-support title="Tempo is free forever, with no ads and no tracking. Tips keep it maintained."><span class="heart">&#x2665;</span> Support</a>
-    <button id="btnOptions" class="icon-btn" title="Settings and shortcuts" aria-label="Settings">&#x2699;</button>
+    <a class="support-pill" data-support data-i18n-title="supportTitle" title="Tempo is free forever, with no ads and no tracking. Tips keep it maintained."><span class="heart" aria-hidden="true">&#x2665;</span> <span data-i18n="shared_support">Support</span></a>
+    <button id="btnOptions" class="icon-btn" data-i18n-title="settingsTitle" title="Settings and shortcuts" data-i18n-aria-label="settings" aria-label="Settings">&#x2699;</button>
   </header>
 
   <main>
@@ -19,25 +19,26 @@
 
     <section id="controls">
       <div class="speed-row">
-        <button id="btnSlower" class="round" title="Slower" aria-label="Slower">&#x2212;</button>
+        <button id="btnSlower" class="round" data-i18n-title="slower" title="Slower" data-i18n-aria-label="slower" aria-label="Slower">&#x2212;</button>
         <output id="rate" aria-live="polite">1&#xd7;</output>
-        <button id="btnFaster" class="round" title="Faster" aria-label="Faster">+</button>
+        <button id="btnFaster" class="round" data-i18n-title="faster" title="Faster" data-i18n-aria-label="faster" aria-label="Faster">+</button>
       </div>
-      <input id="slider" type="range" min="0.25" max="4" step="0.05" value="1" aria-label="Playback speed">
+      <input id="slider" type="range" min="0.25" max="4" step="0.05" value="1" data-i18n-aria-label="playbackSpeed" aria-label="Playback speed">
       <div id="presets" class="presets"></div>
-      <p id="mediaInfo" class="muted small"></p>
     </section>
+    <p id="mediaInfo" class="muted small" role="status"></p>
+    <p id="muteInfo" class="muted small" data-i18n="infoMuted" hidden>Firefox plays no sound above 8×.</p>
 
     <section class="site-row">
       <label class="switch">
         <input id="siteEnabled" type="checkbox" checked>
-        <span>Enabled on <strong id="siteName">this site</strong></span>
+        <span id="siteLabel"></span>
       </label>
-      <label class="switch" id="silenceRow" title="Plays faster through pauses in speech. Speed and sensitivity are in the settings.">
+      <label class="switch" id="silenceRow" data-i18n-title="silenceTitle" title="Plays faster through pauses in speech. Speed and sensitivity are in the settings.">
         <input id="silenceOn" type="checkbox">
-        <span>Skip silence on <strong id="silenceSite">this site</strong></span>
+        <span id="silenceLabel"></span>
       </label>
-      <p id="silenceInfo" class="muted small" hidden></p>
+      <p id="silenceInfo" class="muted small" role="status" hidden></p>
     </section>
 
     <div id="supportCard" hidden></div>
@@ -48,6 +49,7 @@
     <span class="muted small" id="keysHint"></span>
   </footer>
 
+  <script src="../shared/keys.js"></script>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

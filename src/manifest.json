@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Tempo: Video Speed Controller",
-  "version": "0.1.10",
-  "description": "Speed up or slow down any HTML5 video or audio with keyboard shortcuts, an on-video control and per-site memory. Free, no ads, no tracking.",
+  "default_locale": "en",
+  "name": "__MSG_extensionName__",
+  "version": "0.2.0",
+  "description": "__MSG_extensionDescription__",
   "browser_specific_settings": {
     "gecko": {
       "id": "tempo-video-speed@c4rcer",
@@ -22,14 +23,15 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content/tempo.js"],
+      "match_origin_as_fallback": true,
+      "js": ["shared/keys.js", "content/tempo.js"],
       "all_frames": true,
       "run_at": "document_start"
     }
   ],
   "action": {
     "default_popup": "popup/popup.html",
-    "default_title": "Tempo: video speed",
+    "default_title": "__MSG_toolbarTitle__",
     "default_icon": { "48": "icons/icon.svg", "96": "icons/icon.svg" }
   },
   "options_ui": { "page": "options/options.html", "open_in_tab": true },
